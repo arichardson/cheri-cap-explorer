@@ -99,9 +99,12 @@ function applyPreset(name) {
   renderAll();
 }
 
+let activateSecondaryTab = () => {};
+let setMobilePane = () => {};
+
 function wireSecondaryTabs() {
-  const tabBtns = Array.from(document.querySelectorAll('[role="tab"]'));
-  const tabPanels = Array.from(document.querySelectorAll('[role="tabpanel"]'));
+  const tabBtns = Array.from(document.querySelectorAll('#pane-tools [role="tab"]'));
+  const tabPanels = Array.from(document.querySelectorAll('#pane-tools [role="tabpanel"]'));
 
   const activateTab = (tabId) => {
     tabBtns.forEach(t => {
@@ -119,6 +122,7 @@ function wireSecondaryTabs() {
     if (tabId === 'tab-builder') renderBuilder(state);
     else if (tabId === 'tab-diff') renderDiff(currentCap(), state);
   };
+  activateSecondaryTab = activateTab;
 
   tabBtns.forEach((btn, idx) => {
     btn.addEventListener('click', () => activateTab(btn.id));
@@ -139,6 +143,40 @@ function wireSecondaryTabs() {
 
   tabPanels.forEach(panel => {
     panel.addEventListener('beforematch', () => activateTab(panel.getAttribute('aria-labelledby')));
+  });
+}
+
+function wireMobileTabs() {
+  const wb = document.getElementById('workbench');
+  const mobileBtns = Array.from(document.querySelectorAll('.mobile-tab'));
+
+  const selectPane = (pane) => {
+    if (wb) wb.dataset.mobilePane = pane;
+    mobileBtns.forEach(b => {
+      const sel = b.dataset.mobilePane === pane;
+      b.setAttribute('aria-selected', String(sel));
+      b.tabIndex = sel ? 0 : -1;
+    });
+    if (pane === 'builder') activateSecondaryTab('tab-builder');
+    else if (pane === 'diff') activateSecondaryTab('tab-diff');
+  };
+  setMobilePane = selectPane;
+
+  mobileBtns.forEach((btn, idx) => {
+    btn.addEventListener('click', () => selectPane(btn.dataset.mobilePane));
+    btn.addEventListener('keydown', e => {
+      let nextIdx = null;
+      if (e.key === 'ArrowRight') nextIdx = (idx + 1) % mobileBtns.length;
+      else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + mobileBtns.length) % mobileBtns.length;
+      else if (e.key === 'Home') nextIdx = 0;
+      else if (e.key === 'End') nextIdx = mobileBtns.length - 1;
+      if (nextIdx !== null) {
+        e.preventDefault();
+        const next = mobileBtns[nextIdx];
+        next.focus();
+        selectPane(next.dataset.mobilePane);
+      }
+    });
   });
 }
 
@@ -218,7 +256,7 @@ function wireControls() {
     state.addr = cap.addr;
     state.tag = cap.tag;
     renderAll();
-    if (window.innerWidth <= 960) document.getElementById('pane-decode')?.scrollIntoView({ behavior: 'smooth' });
+    if (window.innerWidth <= 960) setMobilePane('decode');
   };
 
   document.querySelectorAll('.fmt-btn').forEach(btn => {
@@ -452,6 +490,7 @@ async function boot() {
   wireThemeToggle();
   wireSplitters();
   wireSecondaryTabs();
+  wireMobileTabs();
   try {
     await initWasm();
   } catch (err) {
