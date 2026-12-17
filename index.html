@@ -88,15 +88,14 @@
 
     <!-- Mobile Pane Tabs (<= 960px only; desktop shows all 4 panes simultaneously) -->
     <div class="mobile-tabs" role="tablist" aria-label="Workbench panes">
-      <button type="button" role="tab" class="mobile-tab" data-mobile-pane="bits" aria-selected="true" tabindex="0">Bits</button>
-      <button type="button" role="tab" class="mobile-tab" data-mobile-pane="decode" aria-selected="false" tabindex="-1">Decode</button>
-      <button type="button" role="tab" class="mobile-tab" data-mobile-pane="sim" aria-selected="false" tabindex="-1">Sim</button>
+      <button type="button" role="tab" class="mobile-tab" data-mobile-pane="decode" aria-selected="true" tabindex="0">Decode</button>
+      <button type="button" role="tab" class="mobile-tab" data-mobile-pane="effects" aria-selected="false" tabindex="-1">Instr Effects</button>
       <button type="button" role="tab" class="mobile-tab" data-mobile-pane="builder" aria-selected="false" tabindex="-1">Bounds</button>
       <button type="button" role="tab" class="mobile-tab" data-mobile-pane="diff" aria-selected="false" tabindex="-1">Dump</button>
     </div>
 
     <!-- Main Full-Bleed Resizable Split-Pane Workbench -->
-    <main id="workbench" class="workbench" data-mobile-pane="bits">
+    <main id="workbench" class="workbench" data-mobile-pane="decode">
       <!-- LEFT COLUMN: Bit Layout + Rep Window (Top) | Decoded Capability + Permissions (Bottom) -->
       <div id="col-left" class="col">
         <section id="pane-bits" class="pane" aria-label="Bit Layout and Representable Window">

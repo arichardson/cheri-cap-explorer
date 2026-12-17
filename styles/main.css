@@ -328,12 +328,12 @@ html, body {
   }
   .mobile-tab {
     appearance: none;
-    flex: 1 1 0;
+    flex: 1 0 auto;
     border: 0;
     border-right: 1px solid var(--rule);
     border-bottom: 2px solid transparent;
     background: transparent;
-    padding: 9px 4px;
+    padding: 9px 8px;
     font-family: var(--font-mono);
     font-size: 11.5px;
     font-weight: 500;
@@ -448,12 +448,9 @@ input[aria-invalid="true"] { border-color: var(--err); outline-color: var(--err)
   .col { overflow: visible; gap: 0; }
   .gutter-v, .gutter-h { display: none; }
   .pane { flex: none !important; min-height: 0 !important; overflow: visible; border-bottom: 1px solid var(--rule); }
-  #workbench[data-mobile-pane="bits"] #pane-decode,
-  #workbench[data-mobile-pane="bits"] #col-right { display: none; }
-  #workbench[data-mobile-pane="decode"] #pane-bits,
   #workbench[data-mobile-pane="decode"] #col-right { display: none; }
-  #workbench[data-mobile-pane="sim"] #col-left,
-  #workbench[data-mobile-pane="sim"] #pane-tools { display: none; }
+  #workbench[data-mobile-pane="effects"] #col-left,
+  #workbench[data-mobile-pane="effects"] #pane-tools { display: none; }
   #workbench[data-mobile-pane="builder"] #col-left,
   #workbench[data-mobile-pane="builder"] #pane-sim { display: none; }
   #workbench[data-mobile-pane="diff"] #col-left,
