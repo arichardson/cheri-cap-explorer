@@ -1,0 +1,12 @@
+{
+  "name": "cheri-cap-explorer",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Interactive CHERI / RISC-V Y / Arm Morello compressed capability workbench backed by cheri-compressed-cap WASM",
+  "scripts": {
+    "dev": "python3 -m http.server 8765 --bind 127.0.0.1",
+    "test": "node tests/wasm.test.mjs",
+    "build:wasm": "bash wasm/build.sh"
+  }
+}

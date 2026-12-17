@@ -1,0 +1,6 @@
+wasm/cheri_cap.wasm
+src/generated/
+dist/
+third_party/
+.DS_Store
+*.log

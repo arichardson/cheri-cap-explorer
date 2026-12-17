@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark light" />
+  <script>
+    try {
+      document.querySelector('meta[name="color-scheme"]').content = localStorage.getItem('cheri-color-scheme') ?? 'dark';
+    } catch {}
+  </script>
+  <title>cheri-cap — CHERI / RVY Capability Workbench</title>
+  <meta name="description" content="Compiler Explorer-style split-pane workbench for RV64Y, RV32Y, CHERI-128 Concentrate, and Arm Morello capabilities powered by cheri-compressed-cap WASM." />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='4' fill='%231e1e1e'/%3E%3Crect x='2' y='2' width='28' height='28' rx='2' fill='none' stroke='%233794ff' stroke-width='1.5'/%3E%3Ctext x='16' y='22' text-anchor='middle' fill='%23e0e0e0' font-family='monospace' font-size='15' font-weight='700'%3E%CE%A5%3C/text%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" />
+  <link rel="stylesheet" href="styles/main.css" />
+</head>
+<body>
+  <div class="ide">
+    <!-- Row 1: Compact 36px IDE Toolbar -->
+    <header class="toolbar">
+      <div class="tb-brand">
+        <span class="tb-mark" aria-hidden="true">Υ</span>
+        <span>cheri-cap</span>
+      </div>
+      <span class="tb-sep" aria-hidden="true"></span>
+      <div class="tb-group" role="group" aria-label="Capability encoding format">
+        <button type="button" data-fmt="rv64y" aria-pressed="true" class="fmt-btn">RV64Y</button>
+        <button type="button" data-fmt="rv32y" aria-pressed="false" class="fmt-btn">RV32Y</button>
+        <button type="button" data-fmt="cc128" aria-pressed="false" class="fmt-btn">CC128</button>
+        <button type="button" data-fmt="cc128m" aria-pressed="false" class="fmt-btn">Morello</button>
+      </div>
+      <select id="preset-select" class="tb-select" aria-label="Load capability preset" title="Load capability preset">
+        <option value="stack" selected>Preset: 4 KiB Stack</option>
+        <option value="infinite">Preset: Infinite</option>
+        <option value="null">Preset: NULL</option>
+        <option value="unaligned">Preset: Imprecise Heap</option>
+        <option value="oob">Preset: OOB (Rep)</option>
+        <option value="sentry">Preset: Sentry Code</option>
+        <option value="malformed">Preset: Malformed</option>
+      </select>
+      <label id="zylevels1-wrap" class="tb-check" title="Toggle Zylevels1 extension (lvbits=1 enables G, LG, SL; lvbits=0 reserves them as 0)">
+        <input id="zylevels1-toggle" type="checkbox" checked />
+        <span>Zylevels1 (<span class="mono">lvbits=1</span>)</span>
+      </label>
+      <label id="cc128-xor-wrap" class="tb-check hidden">
+        <input id="cc128-xor-toggle" type="checkbox" checked />
+        <span>In-mem XOR</span>
+      </label>
+
+      <div class="tb-right">
+        <span class="wasm-pill" title="Backed by compiled C CHERI-Alliance/cheri-compressed-cap WASM">
+          <span class="wasm-dot" aria-hidden="true"></span>
+          <span id="engine-badge">WASM · loading…</span>
+        </span>
+        <button type="button" id="theme-toggle" class="icon-btn" title="Toggle dark / light theme" aria-label="Toggle color theme">
+          <svg class="icon-sun" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+          <svg class="icon-moon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Row 2: Pinned Raw 128-bit Register Strip + Live Telemetry -->
+    <div class="regbar">
+      <button type="button" id="tag-toggle-btn" class="tag-btn" aria-pressed="true" title="Toggle architectural validity tag">
+        <span class="tag-led" aria-hidden="true"></span>
+        <span id="tag-toggle-text">TAG = 1</span>
+      </button>
+      <div class="reg-field">
+        <label id="meta-label" for="meta-input">HI</label>
+        <input id="meta-input" type="text" spellcheck="false" autocomplete="off" />
+      </div>
+      <div class="reg-field">
+        <label id="addr-label" for="addr-input">LO</label>
+        <input id="addr-input" type="text" spellcheck="false" autocomplete="off" />
+      </div>
+      <div class="reg-actions">
+        <button type="button" id="copy-gdb-btn" class="btn" title="Copy GDB/LLDB-style capability string">Copy</button>
+        <button type="button" id="copy-hex-btn" class="btn" title="Copy raw 128/64-bit hex">Hex</button>
+      </div>
+      <div id="status-bar" class="telemetry-inline" aria-live="polite"></div>
+    </div>
+
+    <div id="sr-status" class="visually-hidden" role="status" aria-live="polite" aria-atomic="true"></div>
+    <div id="wasm-error-banner" class="alert-box hidden" role="alert" style="margin:6px 10px 0"></div>
+
+    <!-- Mobile Quick-Jump Strip (< 960px only) -->
+    <nav class="mobile-jump" aria-label="Jump to workbench pane">
+      <a href="#pane-bits">Bits</a>
+      <a href="#pane-decode">Decode</a>
+      <a href="#pane-sim">Simulate</a>
+      <a href="#pane-tools">Builder / Dump</a>
+    </nav>
+
+    <!-- Main Full-Bleed Resizable Split-Pane Workbench -->
+    <main id="workbench" class="workbench">
+      <!-- LEFT COLUMN: Bit Layout + Rep Window (Top) | Decoded Capability + Permissions (Bottom) -->
+      <div id="col-left" class="col">
+        <section id="pane-bits" class="pane" aria-label="Bit Layout and Representable Window">
+          <div class="pane-hdr">
+            <span class="pane-title">Bit Layout &amp; Bounds Window</span>
+            <span id="bit-hover-info" class="pane-meta">Click any bit to flip · Hover to inspect field</span>
+          </div>
+          <div class="pane-body">
+            <div id="bit-ribbon" class="bit-scroll"></div>
+            <div class="geom-box">
+              <div class="geom-head">
+                <span id="geom-summary"></span>
+                <span id="cursor-slider-readout" style="color:var(--ink)"></span>
+              </div>
+              <div class="svg-wrap">
+                <svg id="rep-svg" viewBox="0 0 860 124" style="min-width:520px" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Capability bounds within representable window"></svg>
+              </div>
+              <div class="scrubber-row">
+                <label for="cursor-slider">Scrub addr</label>
+                <input id="cursor-slider" type="range" min="-50" max="1050" value="500" />
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <div id="gutter-left-h" class="gutter-h" role="separator" aria-orientation="horizontal" aria-label="Resize bit layout and decoder panes"></div>
+
+        <section id="pane-decode" class="pane" aria-label="Decoded Capability and Permissions">
+          <div class="pane-hdr">
+            <span class="pane-title">Decoded Capability &amp; Permissions</span>
+            <span id="perm-encoding-badge" class="pane-meta"></span>
+          </div>
+          <div class="pane-body">
+            <div class="decode-grid">
+              <div>
+                <table class="ledger" aria-label="Decoded capability bounds">
+                  <tbody id="decoded-grid"></tbody>
+                </table>
+                <div id="math-grid" class="math-strip" aria-label="Concentrate encoding internals"></div>
+              </div>
+              <div>
+                <div id="perms-panel"></div>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <!-- VERTICAL SPLITTER -->
+      <div id="gutter-main-v" class="gutter-v" role="separator" aria-orientation="vertical" aria-label="Resize left and right workbench columns"></div>
+
+      <!-- RIGHT COLUMN: Instruction Effect Simulator (Top) | Bounds Builder / Diff & Dump (Bottom) -->
+      <div id="col-right" class="col">
+        <section id="pane-sim" class="pane" aria-label="Simulate Instruction Effects">
+          <div class="pane-hdr">
+            <span class="pane-title">Simulate Instruction Effects</span>
+            <div class="btn-row">
+              <button type="button" id="sim-reset-btn" class="btn btn-sm" title="Reset to Infinite capability">Reset</button>
+              <button type="button" id="sim-clear-log-btn" class="btn btn-sm">Clear</button>
+            </div>
+          </div>
+          <div class="pane-body">
+            <div class="sim-bar">
+              <div>
+                <label for="sim-op" class="field-label">Instruction</label>
+                <select id="sim-op">
+                  <option value="CADDI">CADDI (addr += imm)</option>
+                  <option value="SCADDR">SCADDR (set addr)</option>
+                  <option value="SCBNDS">SCBNDS (exact bounds)</option>
+                  <option value="SCBNDSR">SCBNDSR (rounded)</option>
+                  <option value="ACPERM">ACPERM (AND perms)</option>
+                  <option value="SCMODE">SCMODE (set mode)</option>
+                  <option value="SENTRY">SENTRY (seal sentry)</option>
+                </select>
+              </div>
+              <div id="sim-arg-wrap">
+                <label id="sim-arg-label" for="sim-arg" class="field-label">Immediate</label>
+                <input id="sim-arg" type="text" value="0x100" spellcheck="false" />
+              </div>
+              <button type="button" id="sim-exec-btn" class="btn btn-primary">Step</button>
+            </div>
+            <div id="sim-trace" class="trace-list">
+              <div class="muted" style="font-size:11.5px; padding:8px; border:1px dashed var(--rule)">No instructions executed yet.</div>
+            </div>
+          </div>
+        </section>
+
+        <div id="gutter-right-h" class="gutter-h" role="separator" aria-orientation="horizontal" aria-label="Resize simulator and tools panes"></div>
+
+        <section id="pane-tools" class="pane" aria-label="Bounds Builder and Diff Tools">
+          <div class="pane-hdr">
+            <div class="pane-tabs" role="tablist" aria-label="Secondary workbench tool">
+              <button type="button" role="tab" id="tab-builder" aria-selected="true" tabindex="0" class="pane-tab">Bounds Builder (SCBNDS/CRRL)</button>
+              <button type="button" role="tab" id="tab-diff" aria-selected="false" tabindex="-1" class="pane-tab">Diff &amp; Register Dump</button>
+            </div>
+            <span id="sweep-caption" class="pane-meta"></span>
+          </div>
+          <div class="pane-body">
+            <div role="tabpanel" id="panel-builder" aria-labelledby="tab-builder">
+              <div class="bld-row">
+                <div>
+                  <label for="bld-base" class="field-label">Requested Base</label>
+                  <input id="bld-base" type="text" value="0x0000000010000003" spellcheck="false" />
+                </div>
+                <div>
+                  <label for="bld-len" class="field-label">Requested Length</label>
+                  <input id="bld-len" type="text" value="0x12345" spellcheck="false" />
+                </div>
+                <div class="btn-row">
+                  <button type="button" id="bld-apply-exact" class="btn btn-primary" title="Apply exact bounds (detags if imprecise)">SCBNDS</button>
+                  <button type="button" id="bld-apply-round" class="btn" title="Apply rounded representable bounds">SCBNDSR</button>
+                </div>
+              </div>
+              <div id="bld-results" class="stat-strip"></div>
+              <div class="svg-wrap">
+                <svg id="sweep-svg" viewBox="0 0 820 175" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Alignment granularity curve vs allocation size"></svg>
+              </div>
+            </div>
+
+            <div role="tabpanel" id="panel-diff" aria-labelledby="tab-diff" hidden="until-found">
+              <div class="stack-sm">
+                <div class="row-between">
+                  <span class="micro-label">Reference Capability XOR Diff</span>
+                  <button type="button" id="diff-snapshot-btn" class="btn btn-sm">Snapshot Current</button>
+                </div>
+                <div class="grid-2">
+                  <div>
+                    <label for="diff-ref-meta" class="field-label">Ref Metadata (Hi)</label>
+                    <input id="diff-ref-meta" type="text" spellcheck="false" />
+                  </div>
+                  <div>
+                    <label for="diff-ref-addr" class="field-label">Ref Address (Lo)</label>
+                    <input id="diff-ref-addr" type="text" spellcheck="false" />
+                  </div>
+                </div>
+                <div id="diff-output" class="diff-box"></div>
+
+                <div class="divider-top stack-sm">
+                  <div class="row-between">
+                    <span class="micro-label">Batch Register Dump</span>
+                    <button type="button" id="dump-sample-btn" class="btn btn-sm">Load Sample</button>
+                  </div>
+                  <label for="dump-input" class="visually-hidden">Paste register dump lines</label>
+                  <textarea id="dump-input" rows="3" spellcheck="false" placeholder="cra 0x0000000000000000 0x0000000080001000 tag=1"></textarea>
+                  <div class="table-wrapper">
+                    <table class="cap-table">
+                      <thead>
+                        <tr>
+                          <th scope="col">Reg</th>
+                          <th scope="col">Tag</th>
+                          <th scope="col">Address</th>
+                          <th scope="col">Base .. Top</th>
+                          <th scope="col">Len</th>
+                          <th scope="col">Perms</th>
+                          <th scope="col"></th>
+                        </tr>
+                      </thead>
+                      <tbody id="dump-tbody"></tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <script type="module" src="src/main.js"></script>
+</body>
+</html>
