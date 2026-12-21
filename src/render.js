@@ -239,7 +239,7 @@ export function renderFieldEditor(cap, state, onChange) {
   ed.innerHTML = `
     <div class="fld-ed-hdr">
       <div>
-        <span class="fld-ed-title">${escapeHtml(f.name)}[${f.hi}:${f.lo}] = 0x${curVal.toString(16)}</span>
+        <span class="fld-ed-title">${escapeHtml(f.name)} (bits ${f.hi}:${f.lo}) = 0x${curVal.toString(16)}</span>
         <span class="fld-ed-desc"> · ${escapeHtml(f.desc)}</span>
       </div>
       <button type="button" id="fld-ed-close" class="btn btn-sm">Close</button>
@@ -334,6 +334,19 @@ function fmtAxisHex(val, maxTop) {
   return '0x' + val.toString(16);
 }
 
+function fmtTickOffset(off) {
+  if (off === 0n) return '+0x0';
+  if (off >= (1n << 28n)) return `+${fmtBytes(off)}`;
+  return `+0x${off.toString(16)}`;
+}
+
+function fmtTickAxis(val, span, maxTop) {
+  if (val === maxTop) return maxTop === (1n << 32n) ? '2^32' : '2^64';
+  if (val === 0n) return '0x0';
+  if (span >= (1n << 32n)) return fmtBytes(val);
+  return '0x' + val.toString(16);
+}
+
 function fracOf(num, den) {
   if (den <= 0n) return 0;
   return Number((num * 10000n) / den) / 10000;
@@ -399,12 +412,12 @@ export function renderRepDiagram(cap, state, sliderAnchor) {
 
   const parts = [defs];
 
-  // Geometry vertical slots
+  // Geometry vertical slots with clear room for header text above callout pills
   const yL1 = 20;
   const hL1 = 14;
-  const yL2 = showAll ? 72 : 34;
+  const yL2 = showAll ? 96 : 46;
   const hL2 = 24;
-  const yL3 = showAll ? 160 : 40;
+  const yL3 = showAll ? 212 : 52;
   const hL3 = 26;
 
   // Level 1: Full address space
@@ -445,7 +458,7 @@ export function renderRepDiagram(cap, state, sliderAnchor) {
       const anchor = i === 0 ? 'start' : (i === tickCount ? 'end' : 'middle');
       ticksHtml += `
         <line x1="${tx.toFixed(1)}" y1="${yL2 + hL2}" x2="${tx.toFixed(1)}" y2="${yL2 + hL2 + 5}" stroke="var(--rule-strong)"/>
-        <text x="${tx.toFixed(1)}" y="${yL2 + hL2 + 15}" text-anchor="${anchor}" fill="var(--ink-muted)" font-size="9.5" class="mono">${fmtAxisHex(val, fmt.maxTop)}</text>`;
+        <text x="${tx.toFixed(1)}" y="${yL2 + hL2 + 15}" text-anchor="${anchor}" fill="var(--ink-muted)" font-size="9.5" class="mono">${fmtTickAxis(val, span, fmt.maxTop)}</text>`;
     }
 
     // Non-overlapping base/top annotations under Level 2 bar
@@ -462,8 +475,8 @@ export function renderRepDiagram(cap, state, sliderAnchor) {
     }
 
     parts.push(`
-      <text x="${x0}" y="${yL2 - 7}" fill="var(--ink-muted)" font-size="10.5" font-family="var(--font-sans)" font-weight="500">Representable region</text>
-      <text x="${xEnd}" y="${yL2 - 7}" text-anchor="end" fill="var(--ink-muted)" font-size="10" class="mono">${fmtAxisHex(refMin, fmt.maxTop)} .. ${fmtAxisHex(refMax, fmt.maxTop)}</text>
+      <text x="${x0}" y="${yL2 - 31}" fill="var(--ink-muted)" font-size="10.5" font-family="var(--font-sans)" font-weight="500">Representable region</text>
+      <text x="${xEnd}" y="${yL2 - 31}" text-anchor="end" fill="var(--ink-muted)" font-size="10" class="mono">${fmtAxisHex(refMin, fmt.maxTop)} .. ${fmtAxisHex(refMax, fmt.maxTop)}</text>
       <rect x="${x0 - capW - 2}" y="${yL2}" width="${capW}" height="${hL2}" fill="url(#unrep-hatch)" stroke="color-mix(in srgb, var(--err) 55%, var(--rule))" stroke-width="1"/>
       <rect x="${xEnd + 2}" y="${yL2}" width="${capW}" height="${hL2}" fill="url(#unrep-hatch)" stroke="color-mix(in srgb, var(--err) 55%, var(--rule))" stroke-width="1"/>
       <g data-drag-level="region">
@@ -485,8 +498,8 @@ export function renderRepDiagram(cap, state, sliderAnchor) {
       const pw = Math.max(110, pillTxt.length * 6.2 + 12);
       const px = Math.max(x0, Math.min(xEnd - pw, tagX - pw / 2));
       parts.push(`
-        <rect x="${px.toFixed(1)}" y="${yL2 - 26}" width="${pw.toFixed(1)}" height="16" rx="2" fill="var(--chrome)" stroke="${cursorColor}" stroke-width="1"/>
-        <text x="${(px + pw / 2).toFixed(1)}" y="${yL2 - 15}" text-anchor="middle" fill="${cursorColor}" font-size="9.5" font-weight="600" class="mono">${pillTxt}</text>
+        <rect x="${px.toFixed(1)}" y="${yL2 - 25}" width="${pw.toFixed(1)}" height="16" rx="2" fill="var(--chrome)" stroke="${cursorColor}" stroke-width="1"/>
+        <text x="${(px + pw / 2).toFixed(1)}" y="${yL2 - 14}" text-anchor="middle" fill="${cursorColor}" font-size="9.5" font-weight="600" class="mono">${pillTxt}</text>
       `);
     }
 
@@ -501,8 +514,8 @@ export function renderRepDiagram(cap, state, sliderAnchor) {
   // Level 3: Zoomed bounds [base, top) with granule ticks
   if (showBounds) {
     parts.push(`
-      <text x="${x0}" y="${yL3 - 8}" fill="var(--ink-muted)" font-size="10.5" font-family="var(--font-sans)" font-weight="500">Bounds</text>
-      <text x="${x0 + 48}" y="${yL3 - 8}" fill="var(--ink-2)" font-size="10" class="mono">[${fmtAxisHex(dispBase, fmt.maxTop)}, ${fmtAxisHex(dispTop, fmt.maxTop)}) · ${fmtBytes(dispLen)} · gran ${fmtBytes(gran)}</text>
+      <text x="${x0}" y="${yL3 - 33}" fill="var(--ink-muted)" font-size="10.5" font-family="var(--font-sans)" font-weight="500">Bounds</text>
+      <text x="${x0 + 48}" y="${yL3 - 33}" fill="var(--ink-2)" font-size="10" class="mono">[${fmtAxisHex(dispBase, fmt.maxTop)}, ${fmtAxisHex(dispTop, fmt.maxTop)}) · ${fmtBytes(dispLen)} · gran ${fmtBytes(gran)}</text>
     `);
 
     if (dispLen === 0n) {
@@ -512,8 +525,9 @@ export function renderRepDiagram(cap, state, sliderAnchor) {
         <text x="${(x0 + barW / 2).toFixed(1)}" y="${yL3 + hL3 / 2 + 4}" text-anchor="middle" fill="var(--ink-muted)" font-size="10.5" class="mono">zero-length bounds</text>
       `);
     } else {
+      const maxTicks = dispLen >= (1n << 24n) ? 8n : 10n;
       let step = gran > 0n ? gran : 1n;
-      while (dispLen / step > 10n) step *= 2n;
+      while (dispLen / step > maxTicks) step *= 2n;
       let minorStep = gran > 0n ? gran : 1n;
       const drawMinor = dispLen / minorStep <= 64n && minorStep < step;
 
@@ -529,12 +543,12 @@ export function renderRepDiagram(cap, state, sliderAnchor) {
         const anchor = off === 0n ? 'start' : (off === dispLen ? 'end' : 'middle');
         ticksHtml += `
           <line x1="${tx.toFixed(1)}" y1="${yL3 + hL3}" x2="${tx.toFixed(1)}" y2="${yL3 + hL3 + 6}" stroke="var(--rule-strong)"/>
-          <text x="${tx.toFixed(1)}" y="${yL3 + hL3 + 17}" text-anchor="${anchor}" fill="var(--ink-muted)" font-size="9.5" class="mono">+0x${off.toString(16)}</text>`;
+          <text x="${tx.toFixed(1)}" y="${yL3 + hL3 + 17}" text-anchor="${anchor}" fill="var(--ink-muted)" font-size="9.5" class="mono">${fmtTickOffset(off)}</text>`;
       }
       if (dispLen % step !== 0n) {
         ticksHtml += `
           <line x1="${xEnd}" y1="${yL3 + hL3}" x2="${xEnd}" y2="${yL3 + hL3 + 6}" stroke="var(--rule-strong)"/>
-          <text x="${xEnd}" y="${yL3 + hL3 + 17}" text-anchor="end" fill="var(--ink-muted)" font-size="9.5" class="mono">+0x${dispLen.toString(16)}</text>`;
+          <text x="${xEnd}" y="${yL3 + hL3 + 17}" text-anchor="end" fill="var(--ink-muted)" font-size="9.5" class="mono">${fmtTickOffset(dispLen)}</text>`;
       }
 
       parts.push(`
@@ -547,7 +561,7 @@ export function renderRepDiagram(cap, state, sliderAnchor) {
 
       if (inBounds) {
         const axL3 = x0 + fracOf(effAddr - dispBase, dispLen) * barW;
-        const pillTxt = `a = ${fmtAxisHex(effAddr, fmt.maxTop)} (+0x${(effAddr - dispBase).toString(16)})`;
+        const pillTxt = `a = ${fmtAxisHex(effAddr, fmt.maxTop)} (${fmtTickOffset(effAddr - dispBase)})`;
         const pw = Math.max(126, pillTxt.length * 6.2 + 12);
         const px = Math.max(x0, Math.min(xEnd - pw, axL3 - pw / 2));
         parts.push(`
@@ -571,7 +585,7 @@ export function renderRepDiagram(cap, state, sliderAnchor) {
     }
   }
 
-  const viewH = zoom === 'all' ? 218 : (zoom === 'region' ? 114 : 108);
+  const viewH = zoom === 'all' ? 266 : (zoom === 'region' ? 124 : 118);
   svg.setAttribute('viewBox', `0 0 ${viewW} ${viewH}`);
   svg.innerHTML = parts.join('');
 }
@@ -1001,14 +1015,24 @@ export function renderSimTrace(state, onSelectStep) {
   if (!tbody) return;
   tbody.innerHTML = state.simLog.map((entry, idx) => {
     const active = idx === state.simActiveStep;
+    const showSub = Boolean(entry.tagCleared || (entry.effect && entry.effect !== 'valid'));
     const rowCls = [
       'trace-row',
+      entry.tagCleared ? 'row-detag' : '',
+      active ? 'row-active' : '',
+      showSub ? 'has-sub' : '',
+    ].filter(Boolean).join(' ');
+    const subCls = [
+      'trace-sub-row',
       entry.tagCleared ? 'row-detag' : '',
       active ? 'row-active' : '',
     ].filter(Boolean).join(' ');
     const tagTxt = entry.tagCleared
       ? '<span class="trace-tag-err">0 · cleared</span>'
       : (entry.tag ? '<span class="trace-tag-ok">1</span>' : '<span class="trace-tag-err">0</span>');
+    const subRow = showSub
+      ? `<tr class="${subCls}" data-step="${idx}"><td colspan="5">${escapeHtml(entry.effect)}</td></tr>`
+      : '';
     return `
       <tr class="${rowCls}" data-step="${idx}">
         <td><button type="button" class="trace-step-btn" data-step="${idx}" aria-label="Restore step ${entry.step}">#${entry.step}</button></td>
@@ -1016,11 +1040,10 @@ export function renderSimTrace(state, onSelectStep) {
         <td class="${entry.addrChanged ? 'cell-changed' : ''}">${escapeHtml(entry.addrText)}</td>
         <td class="${entry.boundsChanged ? 'cell-changed' : ''}">${escapeHtml(entry.boundsText)}</td>
         <td>${tagTxt}</td>
-        <td class="trace-effect">${escapeHtml(entry.effect)}</td>
-      </tr>`;
+      </tr>${subRow}`;
   }).join('');
 
-  tbody.querySelectorAll('.trace-row').forEach(tr => {
+  tbody.querySelectorAll('tr[data-step]').forEach(tr => {
     tr.addEventListener('click', () => {
       onSelectStep(Number(tr.dataset.step));
     });

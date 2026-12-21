@@ -738,12 +738,12 @@ function wireShortcutsAndPopover() {
 function wireHoverLinking() {
   const pane = document.getElementById('pane-encoding');
   if (!pane) return;
-  const DEFAULT_META = 'Click bit to flip · Click field header to edit';
+  const DEFAULT_HTML = '<span class="meta-desktop">Click bit to flip · Click field header to edit</span><span class="meta-mobile">Tap field to edit</span>';
 
   const clearLinks = () => {
     document.querySelectorAll('.is-linked').forEach(el => el.classList.remove('is-linked'));
     const info = document.getElementById('bit-hover-info');
-    if (info) info.textContent = DEFAULT_META;
+    if (info) info.innerHTML = DEFAULT_HTML;
   };
 
   const applyFromField = (fldBox, bitBtn = null) => {
