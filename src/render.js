@@ -321,102 +321,259 @@ export function renderFieldEditor(cap, state, onChange) {
   }
 }
 
+export const RULER_LAYOUT = Object.freeze({
+  viewW: 860,
+  x0: 42,
+  barW: 776,
+  capW: 32,
+});
+
+function fmtAxisHex(val, maxTop) {
+  if (val === maxTop) return maxTop === (1n << 32n) ? '2^32' : '2^64';
+  if (val === 0n) return '0x0';
+  return '0x' + val.toString(16);
+}
+
+function fracOf(num, den) {
+  if (den <= 0n) return 0;
+  return Number((num * 10000n) / den) / 10000;
+}
+
 export function renderRepDiagram(cap, state, sliderAnchor) {
   const fmt = FORMATS[state.fmtId];
   const b = cap.bounds;
   const effAddr = b.boundsAddr ?? cap.addr;
   const svg = document.getElementById('rep-svg');
   const geomEl = document.getElementById('geom-summary');
-  const slider = document.getElementById('cursor-slider');
-  const readout = document.getElementById('cursor-slider-readout');
+  const zoom = state.boundsZoom || 'all';
 
   if (b.malformed) {
-    geomEl.textContent = 'Malformed bounds — representable region undefined';
-    svg.innerHTML = `<rect x="20" y="42" width="820" height="40" rx="2" fill="var(--err-soft)" stroke="var(--err)" stroke-dasharray="5 4"/>
-      <text x="430" y="66" text-anchor="middle" fill="var(--err)" font-size="12.5" font-weight="600" class="mono">MALFORMED BOUNDS</text>`;
-    slider.disabled = true;
-    readout.textContent = 'N/A';
+    svg.setAttribute('viewBox', '0 0 860 88');
+    svg.setAttribute('aria-valuetext', 'Malformed bounds');
+    geomEl.textContent = 'malformed bounds';
+    svg.innerHTML = `<rect x="20" y="24" width="820" height="40" rx="2" fill="var(--err-soft)" stroke="var(--err)" stroke-dasharray="5 4"/>
+      <text x="430" y="48" text-anchor="middle" fill="var(--err)" font-size="12" font-weight="600" class="mono">Malformed bounds — representable region undefined</text>`;
     return;
   }
 
-  slider.disabled = false;
   const refMin = sliderAnchor ? sliderAnchor.repMin : b.repMin;
   const span = sliderAnchor ? sliderAnchor.span : (b.repSpan > 0n ? b.repSpan : fmt.maxTop);
   const refMax = refMin + span;
-  const padLeft = 72, padRight = 72, barW = 716, barY = 46, barH = 32;
-
-  const toX = (val) => {
-    const rel = Number((val - refMin) * 10000n / span) / 10000;
-    const clamped = Math.max(-0.08, Math.min(1.08, rel));
-    return padLeft + clamped * barW;
-  };
-
-  const xBase = toX(sliderAnchor ? sliderAnchor.base : b.base);
-  const xTop = toX(sliderAnchor ? sliderAnchor.top : b.top);
-  const xAddr = toX(effAddr);
-  const wBounds = Math.max(2, xTop - xBase);
-  const isRep = effAddr >= refMin && effAddr < refMax;
-
-  if (document.activeElement !== slider) {
-    const pos = Number((effAddr - refMin) * 1000n / span);
-    slider.value = Math.max(-50, Math.min(1050, pos));
-  }
-
   const dispBase = sliderAnchor ? sliderAnchor.base : b.base;
   const dispTop = sliderAnchor ? sliderAnchor.top : b.top;
   const dispLen = dispTop >= dispBase ? (dispTop - dispBase) : 0n;
-  const relPct = Number(dispLen * 1000n / span) / 10;
-  geomEl.textContent = `Rep Span: ${fmtBytes(span)} · Bounds: ${fmtBytes(dispLen)} (${relPct.toFixed(1)}% of window)`;
-  readout.textContent = `a = ${fmtHex(effAddr, fmt.hexDigits)} (off ${b.offset >= 0n ? '+' : ''}${b.offset.toString()})`;
+  const gran = sliderAnchor ? sliderAnchor.granularity : b.granularity;
+  const isRep = effAddr >= refMin && effAddr < refMax;
+  const inBounds = effAddr >= dispBase && effAddr < dispTop;
+  const relPct = Number((dispLen * 1000n) / span) / 10;
 
-  const cursorColor = !isRep ? 'var(--err)' : (b.inBounds ? 'var(--ok)' : 'var(--warn)');
+  geomEl.textContent = `rep ${fmtBytes(span)} · bounds ${fmtBytes(dispLen)} (${relPct.toFixed(1)}%)`;
 
-  const bLabel = `B=${fmtHex(dispBase, 8)}`;
-  const tLabel = `T=${fmtHex(dispTop, 8)}`;
-  const estW = Math.max(bLabel.length, tLabel.length) * 7.5 + 14;
-  const gap = xTop - xBase;
-  let bx, bAnchor, by = barY + barH + 22;
-  let tx, tAnchor, ty = barY + barH + 22;
-  if (gap >= estW * 2) {
-    bx = Math.max(padLeft, xBase);
-    bAnchor = 'start';
-    tx = Math.min(padLeft + barW, xTop);
-    tAnchor = 'end';
-  } else if (xBase - padLeft >= estW && (padLeft + barW) - xTop >= estW) {
-    bx = xBase - 5;
-    bAnchor = 'end';
-    tx = xTop + 5;
-    tAnchor = 'start';
-  } else {
-    bx = Math.max(padLeft, Math.min(padLeft + barW - estW, xBase));
-    bAnchor = 'start';
-    tx = Math.max(padLeft, Math.min(padLeft + barW - estW, xTop));
-    tAnchor = 'start';
-    ty = barY + barH + 40;
+  const offset = effAddr - dispBase;
+  const offSign = offset >= 0n ? '+' : '-';
+  const offAbs = offset >= 0n ? offset : -offset;
+  const statusWord = !isRep ? 'unrepresentable' : (inBounds ? 'in bounds' : 'OOB representable');
+  svg.setAttribute('aria-valuemin', '0');
+  svg.setAttribute('aria-valuemax', '1000');
+  svg.setAttribute('aria-valuenow', String(Math.max(0, Math.min(1000, Math.round(fracOf(effAddr - refMin, span) * 1000)))));
+  svg.setAttribute('aria-valuetext', `${fmtHex(effAddr, fmt.hexDigits)}, offset ${offSign}0x${offAbs.toString(16)}, ${statusWord}`);
+
+  const { viewW, x0, barW, capW } = RULER_LAYOUT;
+  const xEnd = x0 + barW;
+  const cursorColor = !isRep ? 'var(--err)' : (inBounds ? 'var(--ok)' : 'var(--warn)');
+
+  const defs = `
+    <defs>
+      <pattern id="oob-hatch" width="7" height="7" patternTransform="rotate(-45)" patternUnits="userSpaceOnUse">
+        <line x1="0" y1="0" x2="0" y2="7" stroke="var(--accent)" stroke-width="1.2" opacity="0.28"/>
+      </pattern>
+      <pattern id="unrep-hatch" width="6" height="6" patternTransform="rotate(45)" patternUnits="userSpaceOnUse">
+        <line x1="0" y1="0" x2="0" y2="6" stroke="var(--err)" stroke-width="1.2" opacity="0.34"/>
+        <line x1="0" y1="0" x2="6" y2="0" stroke="var(--err)" stroke-width="1.2" opacity="0.20"/>
+      </pattern>
+    </defs>`;
+
+  const showAll = zoom === 'all';
+  const showRegion = zoom === 'all' || zoom === 'region';
+  const showBounds = zoom === 'all' || zoom === 'bounds';
+
+  const parts = [defs];
+
+  // Geometry vertical slots
+  const yL1 = 20;
+  const hL1 = 14;
+  const yL2 = showAll ? 72 : 34;
+  const hL2 = 24;
+  const yL3 = showAll ? 160 : 40;
+  const hL3 = 26;
+
+  // Level 1: Full address space
+  if (showAll) {
+    const fStart = Math.max(0, Math.min(1, fracOf(refMin, fmt.maxTop)));
+    const fEnd = Math.max(0, Math.min(1, fracOf(refMax, fmt.maxTop)));
+    let sx = x0 + fStart * barW;
+    let sw = Math.max(6, (fEnd - fStart) * barW);
+    if (sx + sw > xEnd) sx = xEnd - sw;
+
+    parts.push(`
+      <text x="${x0}" y="${yL1 - 6}" fill="var(--ink-muted)" font-size="10.5" font-family="var(--font-sans)" font-weight="500">Address space</text>
+      <rect x="${x0}" y="${yL1}" width="${barW}" height="${hL1}" rx="1.5" fill="var(--well)" stroke="var(--rule-strong)" stroke-width="1"/>
+      <rect x="${sx.toFixed(1)}" y="${yL1}" width="${sw.toFixed(1)}" height="${hL1}" fill="var(--accent)" opacity="0.72"/>
+      <text x="${x0}" y="${yL1 + hL1 + 11}" fill="var(--ink-muted)" font-size="9.5" class="mono">0x0</text>
+      <text x="${xEnd}" y="${yL1 + hL1 + 11}" text-anchor="end" fill="var(--ink-muted)" font-size="9.5" class="mono">${fmt.xlen === 32 ? '2^32' : '2^64'}</text>
+      <line x1="${sx.toFixed(1)}" y1="${yL1 + hL1}" x2="${x0}" y2="${yL2}" stroke="var(--rule-strong)" stroke-width="1" stroke-dasharray="3 3"/>
+      <line x1="${(sx + sw).toFixed(1)}" y1="${yL1 + hL1}" x2="${xEnd}" y2="${yL2}" stroke="var(--rule-strong)" stroke-width="1" stroke-dasharray="3 3"/>
+    `);
   }
 
-  svg.innerHTML = `
-    <defs>
-      <pattern id="detag-hatch" width="6" height="6" patternTransform="rotate(45)" patternUnits="userSpaceOnUse">
-        <line x1="0" y1="0" x2="0" y2="6" stroke="var(--err)" stroke-width="1.2" opacity="0.32"/>
-      </pattern>
-    </defs>
-    <rect x="6" y="${barY}" width="${padLeft - 10}" height="${barH}" rx="2" fill="url(#detag-hatch)" stroke="color-mix(in srgb, var(--err) 45%, var(--rule))" stroke-width="1"/>
-    <rect x="${padLeft + barW + 4}" y="${barY}" width="${padRight - 10}" height="${barH}" rx="2" fill="url(#detag-hatch)" stroke="color-mix(in srgb, var(--err) 45%, var(--rule))" stroke-width="1"/>
-    <text x="${(padLeft + 2) / 2}" y="${barY + 20}" text-anchor="middle" fill="var(--err)" font-size="11" font-weight="600" class="mono">DETAG</text>
-    <text x="${padLeft + barW + (padRight - 2) / 2}" y="${barY + 20}" text-anchor="middle" fill="var(--err)" font-size="11" font-weight="600" class="mono">DETAG</text>
-    <rect x="${padLeft}" y="${barY}" width="${barW}" height="${barH}" rx="2" fill="var(--well)" stroke="var(--rule-strong)" stroke-width="1"/>
-    <rect x="${xBase}" y="${barY}" width="${wBounds}" height="${barH}" rx="1" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.5"/>
-    <text x="${padLeft}" y="${barY - 13}" text-anchor="start" fill="var(--ink-muted)" font-size="11" class="mono">R_min ${fmtHex(refMin, fmt.hexDigits)}</text>
-    <text x="${padLeft + barW}" y="${barY - 13}" text-anchor="end" fill="var(--ink-muted)" font-size="11" class="mono">R_max ${fmtHex(refMax, fmt.hexDigits)}</text>
-    <line x1="${xBase}" y1="${barY + barH}" x2="${xBase}" y2="${barY + barH + 9}" stroke="var(--accent)" stroke-width="1.5"/>
-    <text x="${bx}" y="${by}" text-anchor="${bAnchor}" fill="var(--ink)" font-size="11.5" class="mono">${bLabel}</text>
-    <line x1="${xTop}" y1="${barY + barH}" x2="${xTop}" y2="${ty - 13}" stroke="var(--accent)" stroke-width="1.5" stroke-dasharray="${ty > by ? '2 2' : 'none'}"/>
-    <text x="${tx}" y="${ty}" text-anchor="${tAnchor}" fill="var(--ink)" font-size="11.5" class="mono">${tLabel}</text>
-    <line x1="${xAddr}" y1="${barY - 4}" x2="${xAddr}" y2="${barY + barH + 5}" stroke="${cursorColor}" stroke-width="2"/>
-    <polygon points="${xAddr - 4.5},${barY - 9} ${xAddr + 4.5},${barY - 9} ${xAddr},${barY - 2}" fill="${cursorColor}"/>
-    <text x="${Math.max(76, Math.min(784, xAddr))}" y="15" text-anchor="middle" fill="${cursorColor}" font-size="11.5" font-weight="600" class="mono">a (${!isRep ? 'unrep' : (b.inBounds ? 'in-bounds' : 'OOB rep')})</text>
-  `;
+  // Level 2: Representable region [repMin, repMax)
+  const regX = (val) => {
+    const r = Math.max(-0.04, Math.min(1.04, fracOf(val - refMin, span)));
+    return x0 + r * barW;
+  };
+  let bxL2 = regX(dispBase);
+  let txL2 = regX(dispTop);
+  const bwL2 = Math.max(2, txL2 - bxL2);
+
+  if (showRegion) {
+    const axL2 = regX(effAddr);
+    const tickCount = 4;
+    let ticksHtml = '';
+    for (let i = 0; i <= tickCount; i++) {
+      const val = refMin + (span * BigInt(i)) / BigInt(tickCount);
+      const tx = x0 + (i / tickCount) * barW;
+      const anchor = i === 0 ? 'start' : (i === tickCount ? 'end' : 'middle');
+      ticksHtml += `
+        <line x1="${tx.toFixed(1)}" y1="${yL2 + hL2}" x2="${tx.toFixed(1)}" y2="${yL2 + hL2 + 5}" stroke="var(--rule-strong)"/>
+        <text x="${tx.toFixed(1)}" y="${yL2 + hL2 + 15}" text-anchor="${anchor}" fill="var(--ink-muted)" font-size="9.5" class="mono">${fmtAxisHex(val, fmt.maxTop)}</text>`;
+    }
+
+    // Non-overlapping base/top annotations under Level 2 bar
+    const bTxt = `base ${fmtAxisHex(dispBase, fmt.maxTop)}`;
+    const tTxt = `top ${fmtAxisHex(dispTop, fmt.maxTop)}`;
+    const bEst = bTxt.length * 5.8;
+    const tEst = tTxt.length * 5.8;
+    let bLabelX = Math.max(x0, Math.min(xEnd - bEst, bxL2));
+    let tLabelX = Math.max(x0, Math.min(xEnd - tEst, txL2 - tEst));
+    let btSameLine = Math.abs((bLabelX + bEst) - tLabelX) > 10 && tLabelX >= bLabelX;
+    if (!btSameLine) {
+      bLabelX = Math.max(x0, Math.min(xEnd - Math.max(bEst, tEst), bxL2));
+      tLabelX = bLabelX;
+    }
+
+    parts.push(`
+      <text x="${x0}" y="${yL2 - 7}" fill="var(--ink-muted)" font-size="10.5" font-family="var(--font-sans)" font-weight="500">Representable region</text>
+      <text x="${xEnd}" y="${yL2 - 7}" text-anchor="end" fill="var(--ink-muted)" font-size="10" class="mono">${fmtAxisHex(refMin, fmt.maxTop)} .. ${fmtAxisHex(refMax, fmt.maxTop)}</text>
+      <rect x="${x0 - capW - 2}" y="${yL2}" width="${capW}" height="${hL2}" fill="url(#unrep-hatch)" stroke="color-mix(in srgb, var(--err) 55%, var(--rule))" stroke-width="1"/>
+      <rect x="${xEnd + 2}" y="${yL2}" width="${capW}" height="${hL2}" fill="url(#unrep-hatch)" stroke="color-mix(in srgb, var(--err) 55%, var(--rule))" stroke-width="1"/>
+      <g data-drag-level="region">
+        <rect x="${x0}" y="${yL2}" width="${barW}" height="${hL2}" fill="var(--well)" stroke="var(--rule-strong)" stroke-width="1"/>
+        <rect x="${x0}" y="${yL2}" width="${barW}" height="${hL2}" fill="url(#oob-hatch)"/>
+        <rect x="${bxL2.toFixed(1)}" y="${yL2}" width="${bwL2.toFixed(1)}" height="${hL2}" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.5"/>
+        <rect x="${x0 - capW - 2}" y="${yL2 - 4}" width="${barW + (capW + 2) * 2}" height="${hL2 + 8}" fill="transparent"/>
+      </g>
+      ${ticksHtml}
+      <text x="${bLabelX.toFixed(1)}" y="${yL2 + hL2 + 29}" fill="var(--accent)" font-size="9.5" class="mono">${bTxt}</text>
+      <text x="${tLabelX.toFixed(1)}" y="${yL2 + hL2 + (btSameLine ? 29 : 41)}" fill="var(--accent)" font-size="9.5" class="mono">${tTxt}</text>
+      <line x1="${axL2.toFixed(1)}" y1="${yL2 - 3}" x2="${axL2.toFixed(1)}" y2="${yL2 + hL2 + 3}" stroke="${cursorColor}" stroke-width="2" pointer-events="none"/>
+      <polygon points="${(axL2 - 4).toFixed(1)},${yL2 - 7} ${(axL2 + 4).toFixed(1)},${yL2 - 7} ${axL2.toFixed(1)},${yL2 - 1}" fill="${cursorColor}" pointer-events="none"/>
+    `);
+
+    if (!showBounds || !inBounds) {
+      const tagX = Math.max(x0 + 54, Math.min(xEnd - 54, axL2));
+      const pillTxt = `a = ${fmtAxisHex(effAddr, fmt.maxTop)} (${!isRep ? 'unrep' : (inBounds ? 'in bounds' : 'OOB')})`;
+      const pw = Math.max(110, pillTxt.length * 6.2 + 12);
+      const px = Math.max(x0, Math.min(xEnd - pw, tagX - pw / 2));
+      parts.push(`
+        <rect x="${px.toFixed(1)}" y="${yL2 - 26}" width="${pw.toFixed(1)}" height="16" rx="2" fill="var(--chrome)" stroke="${cursorColor}" stroke-width="1"/>
+        <text x="${(px + pw / 2).toFixed(1)}" y="${yL2 - 15}" text-anchor="middle" fill="${cursorColor}" font-size="9.5" font-weight="600" class="mono">${pillTxt}</text>
+      `);
+    }
+
+    if (showAll && dispLen > 0n) {
+      parts.push(`
+        <line x1="${bxL2.toFixed(1)}" y1="${yL2 + hL2}" x2="${x0}" y2="${yL3}" stroke="var(--rule-strong)" stroke-width="1" stroke-dasharray="3 3"/>
+        <line x1="${(bxL2 + bwL2).toFixed(1)}" y1="${yL2 + hL2}" x2="${xEnd}" y2="${yL3}" stroke="var(--rule-strong)" stroke-width="1" stroke-dasharray="3 3"/>
+      `);
+    }
+  }
+
+  // Level 3: Zoomed bounds [base, top) with granule ticks
+  if (showBounds) {
+    parts.push(`
+      <text x="${x0}" y="${yL3 - 8}" fill="var(--ink-muted)" font-size="10.5" font-family="var(--font-sans)" font-weight="500">Bounds</text>
+      <text x="${x0 + 48}" y="${yL3 - 8}" fill="var(--ink-2)" font-size="10" class="mono">[${fmtAxisHex(dispBase, fmt.maxTop)}, ${fmtAxisHex(dispTop, fmt.maxTop)}) · ${fmtBytes(dispLen)} · gran ${fmtBytes(gran)}</text>
+    `);
+
+    if (dispLen === 0n) {
+      parts.push(`
+        <rect x="${x0}" y="${yL3}" width="${barW}" height="${hL3}" fill="var(--well)" stroke="var(--rule-strong)" stroke-width="1"/>
+        <line x1="${(x0 + barW / 2).toFixed(1)}" y1="${yL3 - 2}" x2="${(x0 + barW / 2).toFixed(1)}" y2="${yL3 + hL3 + 2}" stroke="var(--accent)" stroke-width="2"/>
+        <text x="${(x0 + barW / 2).toFixed(1)}" y="${yL3 + hL3 / 2 + 4}" text-anchor="middle" fill="var(--ink-muted)" font-size="10.5" class="mono">zero-length bounds</text>
+      `);
+    } else {
+      let step = gran > 0n ? gran : 1n;
+      while (dispLen / step > 10n) step *= 2n;
+      let minorStep = gran > 0n ? gran : 1n;
+      const drawMinor = dispLen / minorStep <= 64n && minorStep < step;
+
+      let ticksHtml = '';
+      if (drawMinor) {
+        for (let off = minorStep; off < dispLen; off += minorStep) {
+          const tx = x0 + fracOf(off, dispLen) * barW;
+          ticksHtml += `<line x1="${tx.toFixed(1)}" y1="${yL3 + hL3}" x2="${tx.toFixed(1)}" y2="${yL3 + hL3 + 3}" stroke="var(--rule)"/>`;
+        }
+      }
+      for (let off = 0n; off <= dispLen; off += step) {
+        const tx = x0 + fracOf(off, dispLen) * barW;
+        const anchor = off === 0n ? 'start' : (off === dispLen ? 'end' : 'middle');
+        ticksHtml += `
+          <line x1="${tx.toFixed(1)}" y1="${yL3 + hL3}" x2="${tx.toFixed(1)}" y2="${yL3 + hL3 + 6}" stroke="var(--rule-strong)"/>
+          <text x="${tx.toFixed(1)}" y="${yL3 + hL3 + 17}" text-anchor="${anchor}" fill="var(--ink-muted)" font-size="9.5" class="mono">+0x${off.toString(16)}</text>`;
+      }
+      if (dispLen % step !== 0n) {
+        ticksHtml += `
+          <line x1="${xEnd}" y1="${yL3 + hL3}" x2="${xEnd}" y2="${yL3 + hL3 + 6}" stroke="var(--rule-strong)"/>
+          <text x="${xEnd}" y="${yL3 + hL3 + 17}" text-anchor="end" fill="var(--ink-muted)" font-size="9.5" class="mono">+0x${dispLen.toString(16)}</text>`;
+      }
+
+      parts.push(`
+        <g data-drag-level="bounds">
+          <rect x="${x0}" y="${yL3}" width="${barW}" height="${hL3}" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.5"/>
+          <rect x="${x0}" y="${yL3 - 4}" width="${barW}" height="${hL3 + 8}" fill="transparent"/>
+        </g>
+        ${ticksHtml}
+      `);
+
+      if (inBounds) {
+        const axL3 = x0 + fracOf(effAddr - dispBase, dispLen) * barW;
+        const pillTxt = `a = ${fmtAxisHex(effAddr, fmt.maxTop)} (+0x${(effAddr - dispBase).toString(16)})`;
+        const pw = Math.max(126, pillTxt.length * 6.2 + 12);
+        const px = Math.max(x0, Math.min(xEnd - pw, axL3 - pw / 2));
+        parts.push(`
+          <line x1="${axL3.toFixed(1)}" y1="${yL3 - 3}" x2="${axL3.toFixed(1)}" y2="${yL3 + hL3 + 3}" stroke="${cursorColor}" stroke-width="2" pointer-events="none"/>
+          <polygon points="${(axL3 - 5).toFixed(1)},${yL3 - 8} ${(axL3 + 5).toFixed(1)},${yL3 - 8} ${axL3.toFixed(1)},${yL3 - 1}" fill="${cursorColor}" pointer-events="none"/>
+          <rect x="${px.toFixed(1)}" y="${yL3 - 26}" width="${pw.toFixed(1)}" height="17" rx="2" fill="var(--chrome)" stroke="${cursorColor}" stroke-width="1" pointer-events="none"/>
+          <text x="${(px + pw / 2).toFixed(1)}" y="${yL3 - 14}" text-anchor="middle" fill="var(--ink)" font-size="9.5" font-weight="600" class="mono" pointer-events="none">${pillTxt}</text>
+        `);
+      } else {
+        const isLeft = effAddr < dispBase;
+        const badgeTxt = isLeft
+          ? `← a below base (${offSign}0x${offAbs.toString(16)})`
+          : `a past top (${offSign}0x${offAbs.toString(16)}) →`;
+        const bw = Math.max(140, badgeTxt.length * 6.1 + 14);
+        const bx = isLeft ? x0 + 6 : xEnd - bw - 6;
+        parts.push(`
+          <rect x="${bx.toFixed(1)}" y="${yL3 + 4}" width="${bw.toFixed(1)}" height="18" rx="2" fill="var(--chrome)" stroke="${cursorColor}" stroke-width="1" pointer-events="none"/>
+          <text x="${(bx + bw / 2).toFixed(1)}" y="${yL3 + 16}" text-anchor="middle" fill="${cursorColor}" font-size="9.5" font-weight="600" class="mono" pointer-events="none">${badgeTxt}</text>
+        `);
+      }
+    }
+  }
+
+  const viewH = zoom === 'all' ? 218 : (zoom === 'region' ? 114 : 108);
+  svg.setAttribute('viewBox', `0 0 ${viewW} ${viewH}`);
+  svg.innerHTML = parts.join('');
 }
 
 function rvyDepNote(key, perms) {

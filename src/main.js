@@ -11,6 +11,7 @@ import {
 } from './format.js';
 import { CC128_MEM_XOR_MASK, FORMATS, OTYPES } from './formats.js';
 import {
+  RULER_LAYOUT,
   renderBatchDump,
   renderBitRibbon,
   renderBuilder,
@@ -42,6 +43,7 @@ const state = {
   refMetaRaw: 0n,
   refAddr: 0n,
   selectedFieldId: null,
+  boundsZoom: 'all',
   simLog: [],
 };
 
@@ -368,35 +370,14 @@ function wireControls() {
     renderRegBar(currentCap(), state);
   });
 
-  const cursorSlider = document.getElementById('cursor-slider');
-  const startSliderAnchor = () => {
-    const cap = currentCap();
-    if (cap.bounds.malformed) return;
-    const fmt = FORMATS[state.fmtId];
-    sliderAnchor = {
-      repMin: cap.bounds.repMin,
-      span: cap.bounds.repSpan > 0n ? cap.bounds.repSpan : fmt.maxTop,
-      base: cap.bounds.base,
-      top: cap.bounds.top,
-    };
-  };
-  const clearSliderAnchor = () => {
-    if (!sliderAnchor) return;
-    sliderAnchor = null;
-    renderAll();
-  };
-  cursorSlider.addEventListener('pointerdown', startSliderAnchor);
-  cursorSlider.addEventListener('keydown', () => { if (!sliderAnchor) startSliderAnchor(); });
-  cursorSlider.addEventListener('pointerup', clearSliderAnchor);
-  cursorSlider.addEventListener('change', clearSliderAnchor);
-  cursorSlider.addEventListener('blur', clearSliderAnchor);
-  cursorSlider.addEventListener('input', e => {
-    if (!sliderAnchor) startSliderAnchor();
-    if (!sliderAnchor) return;
-    const fmt = FORMATS[state.fmtId];
-    const pos = BigInt(e.target.value);
-    state.addr = (sliderAnchor.repMin + (sliderAnchor.span * pos) / 1000n) & fmt.addrMask;
-    renderAll();
+  document.querySelectorAll('[data-bounds-zoom]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      state.boundsZoom = btn.dataset.boundsZoom;
+      document.querySelectorAll('[data-bounds-zoom]').forEach(b => {
+        b.setAttribute('aria-pressed', String(b.dataset.boundsZoom === state.boundsZoom));
+      });
+      renderRepDiagram(currentCap(), state, sliderAnchor);
+    });
   });
 
   const copyText = async (txt, okMsg) => {
@@ -752,6 +733,102 @@ function wireToolbarFocusgroup() {
   });
 }
 
+function wireBoundsRuler() {
+  const svg = document.getElementById('rep-svg');
+  if (!svg) return;
+
+  const setAddrPreservingTbi = (nextBoundsAddr) => {
+    const fmt = FORMATS[state.fmtId];
+    if (state.fmtId === 'cc128m') {
+      const tbi = state.addr & 0xff00000000000000n;
+      state.addr = tbi | (nextBoundsAddr & 0x00ffffffffffffffn);
+    } else {
+      state.addr = nextBoundsAddr & fmt.addrMask;
+    }
+  };
+
+  const applyPointer = (e) => {
+    if (!sliderAnchor) return;
+    const rect = svg.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    const svgX = ((e.clientX - rect.left) / rect.width) * RULER_LAYOUT.viewW;
+    const frac = (svgX - RULER_LAYOUT.x0) / RULER_LAYOUT.barW;
+    const gran = sliderAnchor.granularity > 0n ? sliderAnchor.granularity : 1n;
+
+    let rawAddr;
+    if (sliderAnchor.level === 'bounds') {
+      const clamped = Math.max(0, Math.min(1, frac));
+      const len = sliderAnchor.top >= sliderAnchor.base ? sliderAnchor.top - sliderAnchor.base : 0n;
+      const off = (len * BigInt(Math.round(clamped * 10000))) / 10000n;
+      rawAddr = sliderAnchor.base + off;
+      if (!e.altKey && gran > 1n) {
+        const snapped = (off / gran) * gran;
+        rawAddr = sliderAnchor.base + (snapped >= len && len >= gran ? len - gran : snapped);
+      }
+    } else {
+      const clamped = Math.max(-0.04, Math.min(1.04, frac));
+      const scaled = BigInt(Math.round(clamped * 10000));
+      rawAddr = sliderAnchor.repMin + (sliderAnchor.span * scaled) / 10000n;
+      if (e.shiftKey && gran > 1n) {
+        rawAddr = (rawAddr / gran) * gran;
+      }
+    }
+    setAddrPreservingTbi(rawAddr);
+    renderAll();
+  };
+
+  svg.addEventListener('pointerdown', (e) => {
+    const target = e.target instanceof Element ? e.target.closest('[data-drag-level]') : null;
+    if (!target) return;
+    const cap = currentCap();
+    if (cap.bounds.malformed) return;
+    const fmt = FORMATS[state.fmtId];
+    const level = target.dataset.dragLevel;
+    sliderAnchor = {
+      level,
+      repMin: cap.bounds.repMin,
+      span: cap.bounds.repSpan > 0n ? cap.bounds.repSpan : fmt.maxTop,
+      base: cap.bounds.base,
+      top: cap.bounds.top,
+      granularity: cap.bounds.granularity,
+    };
+    e.preventDefault();
+    svg.focus({ preventScroll: true });
+    svg.setPointerCapture(e.pointerId);
+    applyPointer(e);
+  });
+
+  svg.addEventListener('pointermove', (e) => {
+    if (!sliderAnchor) return;
+    applyPointer(e);
+  });
+
+  const endDrag = () => {
+    if (!sliderAnchor) return;
+    sliderAnchor = null;
+    renderAll();
+  };
+  svg.addEventListener('pointerup', endDrag);
+  svg.addEventListener('pointercancel', endDrag);
+
+  svg.addEventListener('keydown', (e) => {
+    const cap = currentCap();
+    if (cap.bounds.malformed) return;
+    if (e.key === 'Home') {
+      e.preventDefault();
+      setAddrPreservingTbi(cap.bounds.base);
+      renderAll();
+    } else if (e.key === 'End') {
+      e.preventDefault();
+      const target = cap.bounds.top > cap.bounds.base
+        ? cap.bounds.top - (cap.bounds.granularity > 0n ? cap.bounds.granularity : 1n)
+        : cap.bounds.base;
+      setAddrPreservingTbi(target);
+      renderAll();
+    }
+  });
+}
+
 async function boot() {
   wireThemeToggle();
   wireSplitters();
@@ -760,6 +837,7 @@ async function boot() {
   wireToolbarFocusgroup();
   wireShortcutsAndPopover();
   wireHoverLinking();
+  wireBoundsRuler();
   try {
     await initWasm();
   } catch (err) {
