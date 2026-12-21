@@ -982,24 +982,49 @@ export function renderBuilder(state) {
   `;
 }
 
-export function renderSimTrace(state) {
-  const el = document.getElementById('sim-trace');
-  if (!state.simLog.length) {
-    el.innerHTML = '<div class="muted" style="font-size:11.5px; padding:8px; border:1px dashed var(--rule)">No instructions executed yet.</div>';
-    return;
-  }
-  el.innerHTML = state.simLog.map((entry, idx) => `
-    <div class="trace-item ${entry.detagged ? 'detag' : ''}">
-      <div class="trace-top">
-        <span>#${state.simLog.length - idx} ${escapeHtml(entry.cmd)}</span>
-        <span style="color:${entry.tag ? 'var(--ok)' : 'var(--err)'}">TAG=${entry.tag ? '1' : '0'}</span>
-      </div>
-      <div class="trace-note">${entry.notes.map(escapeHtml).join(' · ')}</div>
-      <div class="trace-xor">
-        &Delta;meta=${fmtHex(entry.metaXor, entry.hexDigits)} &middot; &Delta;addr=${fmtHex(entry.addrXor, entry.hexDigits)}
-      </div>
-    </div>
-  `).join('');
+export function renderSimQuickChips(commands, onRun) {
+  const row = document.getElementById('sim-quick-chips');
+  if (!row) return;
+  row.innerHTML = commands.map((c, i) =>
+    `<button type="button" class="sim-quick-chip" data-idx="${i}" title="Run: ${escapeHtml(c.cmd)}">${escapeHtml(c.label)}</button>`
+  ).join('');
+  row.querySelectorAll('.sim-quick-chip').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const cmd = commands[Number(btn.dataset.idx)].cmd;
+      onRun(cmd);
+    });
+  });
+}
+
+export function renderSimTrace(state, onSelectStep) {
+  const tbody = document.getElementById('sim-trace');
+  if (!tbody) return;
+  tbody.innerHTML = state.simLog.map((entry, idx) => {
+    const active = idx === state.simActiveStep;
+    const rowCls = [
+      'trace-row',
+      entry.tagCleared ? 'row-detag' : '',
+      active ? 'row-active' : '',
+    ].filter(Boolean).join(' ');
+    const tagTxt = entry.tagCleared
+      ? '<span class="trace-tag-err">0 · cleared</span>'
+      : (entry.tag ? '<span class="trace-tag-ok">1</span>' : '<span class="trace-tag-err">0</span>');
+    return `
+      <tr class="${rowCls}" data-step="${idx}">
+        <td><button type="button" class="trace-step-btn" data-step="${idx}" aria-label="Restore step ${entry.step}">#${entry.step}</button></td>
+        <td>${escapeHtml(entry.cmd)}</td>
+        <td class="${entry.addrChanged ? 'cell-changed' : ''}">${escapeHtml(entry.addrText)}</td>
+        <td class="${entry.boundsChanged ? 'cell-changed' : ''}">${escapeHtml(entry.boundsText)}</td>
+        <td>${tagTxt}</td>
+        <td class="trace-effect">${escapeHtml(entry.effect)}</td>
+      </tr>`;
+  }).join('');
+
+  tbody.querySelectorAll('.trace-row').forEach(tr => {
+    tr.addEventListener('click', () => {
+      onSelectStep(Number(tr.dataset.step));
+    });
+  });
 }
 
 export function renderDiff(cur, state) {

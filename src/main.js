@@ -19,10 +19,16 @@ import {
   renderInspector,
   renderRegBar,
   renderRepDiagram,
+  renderSimQuickChips,
   renderSimTrace,
   renderStatusBar,
 } from './render.js';
-import { buildPreset, simulateInstruction } from './sim.js';
+import {
+  buildPreset,
+  getQuickInstructions,
+  parseInstruction,
+  simulateInstruction,
+} from './sim.js';
 import {
   computeBoundsEncoding,
   decodeCapability,
@@ -45,11 +51,14 @@ const state = {
   selectedFieldId: null,
   boundsZoom: 'all',
   simLog: [],
+  simActiveStep: 0,
+  cmdHistory: [],
 };
 
 let sliderAnchor = null;
 let booted = false;
 let hashTimer = null;
+let cmdHistoryIdx = -1;
 
 function announce(msg) {
   const el = document.getElementById('sr-status');
@@ -97,7 +106,117 @@ function applyHashState(hashStr) {
   state.refMetaRaw = inf.metaRaw;
   state.refAddr = 0n;
   renderAll();
+  seedSimLog(currentCap(), 'initial');
+  refreshSimQuickChips();
   return true;
+}
+
+function fmtTraceBounds(cap) {
+  if (cap.bounds.malformed) return 'malformed';
+  return `[0x${cap.bounds.base.toString(16)}, 0x${cap.bounds.top.toString(16)})`;
+}
+
+function seedSimLog(cap, label = 'initial') {
+  state.simLog = [{
+    step: 0,
+    cmd: label,
+    metaRaw: cap.metaRaw,
+    addr: cap.addr,
+    tag: cap.tag,
+    addrText: fmtHex(cap.addr, 0),
+    boundsText: fmtTraceBounds(cap),
+    addrChanged: false,
+    boundsChanged: false,
+    tagCleared: false,
+    effect: cap.tag ? 'valid' : 'untagged',
+  }];
+  state.simActiveStep = 0;
+  const errEl = document.getElementById('sim-cmd-error');
+  if (errEl) {
+    errEl.textContent = '';
+    errEl.classList.add('hidden');
+  }
+  document.getElementById('sim-cmd-input')?.removeAttribute('aria-invalid');
+  renderSimTrace(state, restoreSimStep);
+}
+
+function restoreSimStep(idx) {
+  const entry = state.simLog[idx];
+  if (!entry) return;
+  state.metaRaw = entry.metaRaw;
+  state.addr = entry.addr;
+  state.tag = entry.tag;
+  state.simActiveStep = idx;
+  renderSimTrace(state, restoreSimStep);
+  renderAll();
+  announce(`Restored step #${entry.step}: ${entry.cmd}`);
+}
+
+function runSimCommand(rawLine) {
+  const inputEl = document.getElementById('sim-cmd-input');
+  const errEl = document.getElementById('sim-cmd-error');
+  const parsed = parseInstruction(rawLine, state.fmtId);
+  if (!parsed.ok) {
+    if (errEl) {
+      errEl.textContent = parsed.error;
+      errEl.classList.remove('hidden');
+    }
+    inputEl?.setAttribute('aria-invalid', 'true');
+    return;
+  }
+  if (errEl) {
+    errEl.textContent = '';
+    errEl.classList.add('hidden');
+  }
+  inputEl?.removeAttribute('aria-invalid');
+
+  if (state.cmdHistory[state.cmdHistory.length - 1] !== parsed.cmd) {
+    state.cmdHistory.push(parsed.cmd);
+    if (state.cmdHistory.length > 50) state.cmdHistory.shift();
+  }
+  cmdHistoryIdx = -1;
+
+  const cur = currentCap();
+  const prevBounds = fmtTraceBounds(cur);
+  const res = simulateInstruction(cur, parsed.op, parsed.params, state.lvbits);
+  const nextBounds = fmtTraceBounds(res.next);
+  const tagCleared = Boolean(cur.tag && !res.next.tag);
+
+  state.metaRaw = res.next.metaRaw;
+  state.addr = res.next.addr;
+  state.tag = res.next.tag;
+
+  const nextStep = state.simLog.length;
+  state.simLog.push({
+    step: nextStep,
+    cmd: parsed.cmd,
+    metaRaw: res.next.metaRaw,
+    addr: res.next.addr,
+    tag: res.next.tag,
+    addrText: fmtHex(res.next.addr, 0),
+    boundsText: nextBounds,
+    addrChanged: res.next.addr !== cur.addr,
+    boundsChanged: nextBounds !== prevBounds,
+    tagCleared,
+    effect: res.detaggedReason || res.notes.join(' · ') || 'ok',
+  });
+  state.simActiveStep = nextStep;
+  renderSimTrace(state, restoreSimStep);
+  renderAll();
+
+  const wrap = document.getElementById('sim-trace-wrap');
+  if (wrap) wrap.scrollTop = wrap.scrollHeight;
+  announce(`${parsed.cmd}: tag ${res.next.tag ? 1 : 0}. ${res.notes.join('. ')}`);
+}
+
+function refreshSimQuickChips() {
+  const cmds = getQuickInstructions(state.fmtId);
+  const inputEl = document.getElementById('sim-cmd-input');
+  if (inputEl && cmds.length) inputEl.placeholder = cmds[0].cmd;
+  renderSimQuickChips(cmds, (cmd) => {
+    if (inputEl) inputEl.value = cmd;
+    runSimCommand(cmd);
+  });
 }
 
 function currentCap() {
@@ -139,6 +258,8 @@ function applyPreset(name) {
   const presetSel = document.getElementById('preset-select');
   if (presetSel) presetSel.value = name;
   renderAll();
+  seedSimLog(currentCap(), 'initial');
+  refreshSimQuickChips();
 }
 
 function stepAddrByGranule(dir, mult = 1n) {
@@ -447,56 +568,41 @@ function wireControls() {
     renderAll();
   });
 
-  const simOpEl = document.getElementById('sim-op');
-  const simArgWrap = document.getElementById('sim-arg-wrap');
-  const simArgLabel = document.getElementById('sim-arg-label');
-  const simArgEl = document.getElementById('sim-arg');
-  simOpEl.addEventListener('change', () => {
-    const op = simOpEl.value;
-    simArgWrap.classList.toggle('hidden', op === 'SENTRY');
-    simArgEl.removeAttribute('aria-invalid');
-    if (op === 'CADDI') { simArgLabel.textContent = 'Immediate'; simArgEl.value = '0x100'; }
-    else if (op === 'SCADDR') { simArgLabel.textContent = 'Target Addr'; simArgEl.value = '0x80000000'; }
-    else if (op === 'SCBNDS' || op === 'SCBNDSR') { simArgLabel.textContent = 'Length'; simArgEl.value = '0x1000'; }
-    else if (op === 'ACPERM') { simArgLabel.textContent = 'Perms Mask'; simArgEl.value = '0x40023'; }
-    else if (op === 'SCMODE') { simArgLabel.textContent = 'Mode (0/1)'; simArgEl.value = '1'; }
+  const simForm = document.getElementById('sim-cmd-form');
+  const simInput = document.getElementById('sim-cmd-input');
+  simInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      if (e.isComposing || e.keyCode === 229) return;
+      simForm.requestSubmit();
+      return;
+    }
+    if (e.key === 'ArrowUp') {
+      if (!state.cmdHistory.length) return;
+      e.preventDefault();
+      if (cmdHistoryIdx < 0) cmdHistoryIdx = state.cmdHistory.length - 1;
+      else if (cmdHistoryIdx > 0) cmdHistoryIdx--;
+      simInput.value = state.cmdHistory[cmdHistoryIdx];
+    } else if (e.key === 'ArrowDown') {
+      if (cmdHistoryIdx < 0) return;
+      e.preventDefault();
+      if (cmdHistoryIdx < state.cmdHistory.length - 1) {
+        cmdHistoryIdx++;
+        simInput.value = state.cmdHistory[cmdHistoryIdx];
+      } else {
+        cmdHistoryIdx = -1;
+        simInput.value = '';
+      }
+    }
   });
-
-  document.getElementById('sim-exec-btn').addEventListener('click', () => {
-    const op = simOpEl.value;
-    const val = op === 'SENTRY' ? 0n : parseNumInput(simArgEl.value);
-    simArgEl.toggleAttribute('aria-invalid', val === null);
-    if (val === null) return;
-    const params = op === 'CADDI' ? { imm: val }
-      : op === 'SCADDR' ? { addr: val }
-      : (op === 'SCBNDS' || op === 'SCBNDSR') ? { length: val }
-      : op === 'ACPERM' ? { mask: val }
-      : op === 'SCMODE' ? { mode: Number(val) }
-      : {};
-    const cur = currentCap();
-    const res = simulateInstruction(cur, op, params, state.lvbits);
-    state.metaRaw = res.next.metaRaw;
-    state.addr = res.next.addr;
-    state.tag = res.next.tag;
-    const cmd = op === 'SENTRY' ? 'SENTRY' : `${op} ${simArgEl.value.trim()}`;
-    state.simLog.unshift({
-      cmd,
-      tag: res.next.tag,
-      detagged: Boolean(res.detaggedReason),
-      notes: res.notes,
-      metaXor: res.metaXorDiff,
-      addrXor: res.addrXorDiff,
-      hexDigits: FORMATS[state.fmtId].hexDigits,
-    });
-    announce(`${cmd}: TAG=${res.next.tag ? 1 : 0}. ${res.notes.join('. ')}`);
-    renderSimTrace(state);
-    renderAll();
+  simForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    runSimCommand(simInput.value);
   });
 
   document.getElementById('sim-reset-btn').addEventListener('click', () => applyPreset('infinite'));
   document.getElementById('sim-clear-log-btn').addEventListener('click', () => {
-    state.simLog = [];
-    renderSimTrace(state);
+    seedSimLog(currentCap(), 'initial');
   });
 
   document.getElementById('diff-snapshot-btn').addEventListener('click', () => {
@@ -602,7 +708,7 @@ function wireShortcutsAndPopover() {
       return;
     }
     if (e.key === '/') {
-      const instrInput = document.getElementById('sim-cmd-input') || document.getElementById('sim-arg') || document.getElementById('sim-op');
+      const instrInput = document.getElementById('sim-cmd-input');
       if (instrInput) {
         e.preventDefault();
         if (window.innerWidth <= 960) setMobilePane('effects');

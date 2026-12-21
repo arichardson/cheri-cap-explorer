@@ -1,7 +1,14 @@
 // Capability presets and instruction effect simulation.
 
-import { fmtHex, getBits, setBits } from './format.js';
-import { FORMATS, OTYPES, RVY_PERM_BITS, decodeRv32yApM } from './formats.js';
+import { fmtHex, getBits, parseNumInput, setBits } from './format.js';
+import {
+  CC128_PERM_BITS,
+  CC128M_PERM_BITS,
+  FORMATS,
+  OTYPES,
+  RVY_PERM_BITS,
+  decodeRv32yApM,
+} from './formats.js';
 import {
   computeBoundsEncoding,
   decodeCapability,
@@ -177,8 +184,189 @@ export function simulateInstruction(cap, op, params = {}, lvbits = 1) {
       metaRaw = setField(metaRaw, f.OTYPE, OTYPES[cap.fmtId].SENTRY);
       notes.push(`Sealed as Sentry (OTYPE=0x${OTYPES[cap.fmtId].SENTRY.toString(16)})`);
     }
+  } else if (op === 'CLRTAG') {
+    tag = false;
+    detaggedReason = 'Validity tag cleared';
+    notes.push('Validity tag cleared');
   }
 
   const next = decodeCapability(cap.fmtId, metaRaw, addr, tag, { lvbits });
   return { next, notes, detaggedReason, metaXorDiff: cap.metaRaw ^ next.metaRaw, addrXorDiff: cap.addr ^ next.addr };
+}
+
+const MNEMONIC_MAP = Object.freeze({
+  caddi: 'CADDI',
+  cincoffset: 'CADDI',
+  cincoffsetimm: 'CADDI',
+  cadd: 'CADDI',
+  cinc: 'CADDI',
+  addi: 'CADDI',
+  add: 'CADDI',
+  scaddr: 'SCADDR',
+  csetaddr: 'SCADDR',
+  setaddr: 'SCADDR',
+  scvalue: 'SCADDR',
+  csetvalue: 'SCADDR',
+  scbnds: 'SCBNDS',
+  scbndsi: 'SCBNDS',
+  csetbounds: 'SCBNDS',
+  csetboundsimm: 'SCBNDS',
+  csetboundsexact: 'SCBNDS',
+  setbounds: 'SCBNDS',
+  scbndsr: 'SCBNDSR',
+  csetboundsround: 'SCBNDSR',
+  setboundsround: 'SCBNDSR',
+  acperm: 'ACPERM',
+  candperm: 'ACPERM',
+  andperm: 'ACPERM',
+  scmode: 'SCMODE',
+  csetflags: 'SCMODE',
+  setmode: 'SCMODE',
+  sentry: 'SENTRY',
+  csealentry: 'SENTRY',
+  sealentry: 'SENTRY',
+  clrtag: 'CLRTAG',
+  ccleartag: 'CLRTAG',
+  cleartag: 'CLRTAG',
+});
+
+function buildPermLookup(fmtId) {
+  const map = new Map();
+  if (fmtId === 'rv64y' || fmtId === 'rv32y') {
+    for (const [k, v] of Object.entries(RVY_PERM_BITS)) {
+      map.set(k.toLowerCase(), BigInt(v));
+    }
+    map.set('read', BigInt(RVY_PERM_BITS.R));
+    map.set('write', BigInt(RVY_PERM_BITS.W));
+    map.set('exec', BigInt(RVY_PERM_BITS.X));
+    map.set('execute', BigInt(RVY_PERM_BITS.X));
+    map.set('cap', BigInt(RVY_PERM_BITS.C));
+  } else if (fmtId === 'cc128m') {
+    for (const p of CC128M_PERM_BITS) {
+      map.set(p.key.toLowerCase(), BigInt(p.mask));
+    }
+  } else {
+    for (const p of CC128_PERM_BITS) {
+      map.set(p.key.toLowerCase(), BigInt(p.mask));
+    }
+  }
+  return map;
+}
+
+function parsePermsMask(rawExpr, fmtId) {
+  const trimmed = (rawExpr || '').trim();
+  if (!trimmed) return null;
+  const num = parseNumInput(trimmed);
+  if (num !== null) return num;
+  if (/^(none|0)$/i.test(trimmed)) return 0n;
+  const lookup = buildPermLookup(fmtId);
+  const tokens = trimmed.split(/[\s|+]+/).filter(Boolean);
+  if (!tokens.length) return null;
+  let mask = 0n;
+  for (const tok of tokens) {
+    const bit = lookup.get(tok.toLowerCase());
+    if (bit === undefined) return null;
+    mask |= bit;
+  }
+  return mask;
+}
+
+export function parseInstruction(rawLine, fmtId = 'rv64y') {
+  const stripped = (rawLine || '').replace(/(?:\/\/|#|;).*$/, '').trim();
+  if (!stripped) {
+    return { ok: false, error: 'Enter an instruction (e.g. caddi ca0, ca0, 0x100).' };
+  }
+  const m = stripped.match(/^([a-zA-Z_][a-zA-Z0-9_.]*)\s*(.*)$/);
+  if (!m) {
+    return { ok: false, error: 'Invalid syntax. Try: caddi, scaddr, scbnds, scbndsr, acperm, scmode, sentry, clrtag.' };
+  }
+  const mnemonic = m[1].toLowerCase();
+  const rest = m[2].trim();
+  const op = MNEMONIC_MAP[mnemonic];
+  if (!op) {
+    return {
+      ok: false,
+      error: `Unknown instruction "${m[1]}". Supported: caddi, scaddr, scbnds, scbndsr, acperm, scmode, sentry, clrtag.`,
+    };
+  }
+
+  if (op === 'SENTRY' || op === 'CLRTAG') {
+    return { ok: true, op, params: {}, cmd: stripped };
+  }
+
+  const commaParts = rest.split(',').map(s => s.trim()).filter(Boolean);
+  const valStr = commaParts.length > 0 ? commaParts[commaParts.length - 1] : '';
+  if (!valStr) {
+    return { ok: false, error: `Missing operand for ${m[1]}.` };
+  }
+
+  if (op === 'CADDI') {
+    const imm = parseNumInput(valStr);
+    if (imm === null) return { ok: false, error: `Invalid immediate "${valStr}".` };
+    return { ok: true, op, params: { imm }, cmd: stripped };
+  }
+  if (op === 'SCADDR') {
+    const addr = parseNumInput(valStr);
+    if (addr === null) return { ok: false, error: `Invalid address "${valStr}".` };
+    return { ok: true, op, params: { addr }, cmd: stripped };
+  }
+  if (op === 'SCBNDS' || op === 'SCBNDSR') {
+    const length = parseNumInput(valStr);
+    if (length === null || length < 0n) return { ok: false, error: `Invalid length "${valStr}".` };
+    return { ok: true, op, params: { length }, cmd: stripped };
+  }
+  if (op === 'ACPERM') {
+    const expr = commaParts.length > 1 ? valStr : rest;
+    const mask = parsePermsMask(expr, fmtId);
+    if (mask === null) return { ok: false, error: `Invalid permissions mask "${expr}". Use hex or names like R|W|C.` };
+    return { ok: true, op, params: { mask }, cmd: stripped };
+  }
+  if (op === 'SCMODE') {
+    const lc = valStr.toLowerCase();
+    let mode = null;
+    if (lc === '0' || lc === 'cap' || lc === 'restricted') mode = 0;
+    else if (lc === '1' || lc === 'int' || lc === 'executive' || lc === 'exec') mode = 1;
+    else {
+      const n = parseNumInput(valStr);
+      if (n !== null && (n === 0n || n === 1n)) mode = Number(n);
+    }
+    if (mode === null) return { ok: false, error: `Invalid mode "${valStr}". Use 0/1, cap/int, or restricted/executive.` };
+    return { ok: true, op, params: { mode }, cmd: stripped };
+  }
+
+  return { ok: false, error: `Unsupported instruction "${m[1]}".` };
+}
+
+export function getQuickInstructions(fmtId) {
+  if (fmtId === 'cc128m') {
+    return [
+      { label: 'caddi +0x100', cmd: 'caddi c0, c0, 0x100' },
+      { label: 'scbnds 0x800', cmd: 'scbnds c0, c0, 0x800' },
+      { label: 'scbndsr 0x12345', cmd: 'scbndsr c0, c0, 0x12345' },
+      { label: 'acperm R|W|LC', cmd: 'candperm c0, c0, R|W|LC' },
+      { label: 'scmode exec', cmd: 'scmode c0, executive' },
+      { label: 'sentry', cmd: 'sentry c0' },
+      { label: 'clrtag', cmd: 'clrtag c0' },
+    ];
+  }
+  if (fmtId === 'cc128') {
+    return [
+      { label: 'cincoffset +0x100', cmd: 'cincoffset ca0, ca0, 0x100' },
+      { label: 'csetbounds 0x800', cmd: 'csetbounds ca0, ca0, 0x800' },
+      { label: 'scbndsr 0x12345', cmd: 'scbndsr ca0, ca0, 0x12345' },
+      { label: 'candperm R|W|LC', cmd: 'candperm ca0, ca0, R|W|LC' },
+      { label: 'scmode 0', cmd: 'scmode ca0, 0' },
+      { label: 'csealentry', cmd: 'csealentry ca0' },
+      { label: 'clrtag', cmd: 'clrtag ca0' },
+    ];
+  }
+  return [
+    { label: 'caddi +0x100', cmd: 'caddi ca0, ca0, 0x100' },
+    { label: 'scbnds 0x800', cmd: 'scbnds ca0, ca0, 0x800' },
+    { label: 'scbndsr 0x12345', cmd: 'scbndsr ca0, ca0, 0x12345' },
+    { label: 'acperm R|W|C', cmd: 'acperm ca0, ca0, R|W|C' },
+    { label: 'scmode 1', cmd: 'scmode ca0, 1' },
+    { label: 'sentry', cmd: 'sentry ca0' },
+    { label: 'clrtag', cmd: 'clrtag ca0' },
+  ];
 }

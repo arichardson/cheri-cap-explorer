@@ -6,7 +6,7 @@ import {
   parseCapHexInput,
 } from '../src/format.js';
 import { FORMATS, RVY_PERM_BITS } from '../src/formats.js';
-import { buildPreset, simulateInstruction } from '../src/sim.js';
+import { buildPreset, parseInstruction, simulateInstruction } from '../src/sim.js';
 import {
   computeBoundsEncoding,
   decodeCapability,
@@ -103,6 +103,47 @@ for (const fmtId of ['rv64y', 'rv32y', 'cc128', 'cc128m']) {
   assert.equal(dec.tag, true);
   assert.equal(dec.lvbits, 0);
   assert.equal(decodeStateHash('#fmt=invalid&hi=0&lo=0', ['rv64y']), null);
+}
+
+// 6. Assembly instruction parser & CLRTAG simulation
+{
+  assert.deepEqual(parseInstruction('caddi ca0, ca0, 0x100', 'rv64y'), {
+    ok: true, op: 'CADDI', params: { imm: 0x100n }, cmd: 'caddi ca0, ca0, 0x100',
+  });
+  assert.deepEqual(parseInstruction('cincoffset -0x20 // back', 'cc128'), {
+    ok: true, op: 'CADDI', params: { imm: -0x20n }, cmd: 'cincoffset -0x20',
+  });
+  assert.deepEqual(parseInstruction('scbnds ca0, ca0, 0x800', 'rv64y'), {
+    ok: true, op: 'SCBNDS', params: { length: 0x800n }, cmd: 'scbnds ca0, ca0, 0x800',
+  });
+  assert.deepEqual(parseInstruction('scbndsr 0x12345', 'rv64y'), {
+    ok: true, op: 'SCBNDSR', params: { length: 0x12345n }, cmd: 'scbndsr 0x12345',
+  });
+  const ac = parseInstruction('acperm ca0, ca0, R|W|C', 'rv64y');
+  assert.equal(ac.ok, true);
+  assert.equal(ac.op, 'ACPERM');
+  assert.equal(ac.params.mask, BigInt(RVY_PERM_BITS.R | RVY_PERM_BITS.W | RVY_PERM_BITS.C));
+
+  const acShort = parseInstruction('candperm r lc', 'cc128');
+  assert.equal(acShort.ok, true);
+  assert.equal(acShort.op, 'ACPERM');
+  assert.ok(acShort.params.mask > 0n);
+
+  assert.deepEqual(parseInstruction('scmode ca0, int', 'rv64y'), {
+    ok: true, op: 'SCMODE', params: { mode: 1 }, cmd: 'scmode ca0, int',
+  });
+  assert.deepEqual(parseInstruction('scmode c0, executive', 'cc128m'), {
+    ok: true, op: 'SCMODE', params: { mode: 1 }, cmd: 'scmode c0, executive',
+  });
+  assert.equal(parseInstruction('sentry ca0', 'rv64y').op, 'SENTRY');
+  assert.equal(parseInstruction('clrtag c0', 'cc128m').op, 'CLRTAG');
+  assert.equal(parseInstruction('bogus 123', 'rv64y').ok, false);
+  assert.equal(parseInstruction('caddi', 'rv64y').ok, false);
+
+  const inf = makeInfiniteCap('rv64y', 1);
+  const cleared = simulateInstruction(inf, 'CLRTAG', {}, 1);
+  assert.equal(cleared.next.tag, false, 'CLRTAG must clear tag');
+  assert.equal(cleared.detaggedReason, 'Validity tag cleared');
 }
 
 console.log('ALL TESTS PASSED (RV64Y, RV32Y, CC128, MORELLO)');

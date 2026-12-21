@@ -179,31 +179,32 @@
             <span class="pane-title">Simulate instruction effects</span>
             <div class="btn-row">
               <button type="button" id="sim-reset-btn" class="btn btn-sm" title="Reset to Infinite capability">Reset</button>
-              <button type="button" id="sim-clear-log-btn" class="btn btn-sm">Clear</button>
+              <button type="button" id="sim-clear-log-btn" class="btn btn-sm" title="Clear trace keeping current capability as #0">Clear</button>
             </div>
           </div>
-          <div class="pane-body">
-            <div class="sim-bar">
-              <div>
-                <label for="sim-op" class="field-label">Instruction</label>
-                <select id="sim-op">
-                  <option value="CADDI">CADDI (addr += imm)</option>
-                  <option value="SCADDR">SCADDR (set addr)</option>
-                  <option value="SCBNDS">SCBNDS (exact bounds)</option>
-                  <option value="SCBNDSR">SCBNDSR (rounded)</option>
-                  <option value="ACPERM">ACPERM (AND perms)</option>
-                  <option value="SCMODE">SCMODE (set mode)</option>
-                  <option value="SENTRY">SENTRY (seal sentry)</option>
-                </select>
-              </div>
-              <div id="sim-arg-wrap">
-                <label id="sim-arg-label" for="sim-arg" class="field-label">Immediate</label>
-                <input id="sim-arg" type="text" value="0x100" spellcheck="false" />
-              </div>
-              <button type="button" id="sim-exec-btn" class="btn btn-primary">Step</button>
-            </div>
-            <div id="sim-trace" class="trace-list">
-              <div class="muted" style="font-size:11.5px; padding:8px; border:1px dashed var(--rule)">No instructions executed yet.</div>
+          <div class="pane-body sim-body">
+            <form id="sim-cmd-form" class="sim-cli-form">
+              <span class="sim-prompt mono" aria-hidden="true">&gt;</span>
+              <label for="sim-cmd-input" class="visually-hidden">Assembly instruction</label>
+              <input id="sim-cmd-input" type="text" spellcheck="false" autocomplete="off" placeholder="caddi ca0, ca0, 0x100" />
+              <button type="submit" id="sim-exec-btn" class="btn btn-primary">Step</button>
+            </form>
+            <div id="sim-cmd-error" class="sim-error hidden" role="alert"></div>
+            <div id="sim-quick-chips" class="sim-quick-row" role="group" aria-label="Example instructions"></div>
+            <div id="sim-trace-wrap" class="sim-trace-wrap">
+              <table class="trace-table" aria-label="Instruction execution trace">
+                <thead>
+                  <tr>
+                    <th scope="col">#</th>
+                    <th scope="col">Instruction</th>
+                    <th scope="col">Address</th>
+                    <th scope="col">Bounds</th>
+                    <th scope="col">Tag</th>
+                    <th scope="col">Effect</th>
+                  </tr>
+                </thead>
+                <tbody id="sim-trace"></tbody>
+              </table>
             </div>
           </div>
         </section>
