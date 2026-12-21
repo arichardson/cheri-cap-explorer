@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="color-scheme" content="dark light" />
   <script>
     try {
@@ -10,7 +10,7 @@
     } catch {}
   </script>
   <title>cheri-cap — CHERI / RVY Capability Workbench</title>
-  <meta name="description" content="Compiler Explorer-style split-pane workbench for RV64Y, RV32Y, CHERI-128 Concentrate, and Arm Morello capabilities powered by cheri-compressed-cap WASM." />
+  <meta name="description" content="Split-pane workbench for RV64Y, RV32Y, CHERI-128 Concentrate, and Arm Morello capabilities powered by cheri-compressed-cap WASM." />
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='4' fill='%231e1e1e'/%3E%3Crect x='2' y='2' width='28' height='28' rx='2' fill='none' stroke='%233794ff' stroke-width='1.5'/%3E%3Ctext x='16' y='22' text-anchor='middle' fill='%23e0e0e0' font-family='monospace' font-size='15' font-weight='700'%3E%CE%A5%3C/text%3E%3C/svg%3E" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -19,13 +19,13 @@
 </head>
 <body>
   <div class="ide">
-    <!-- Row 1: Compact 36px IDE Toolbar -->
-    <header class="toolbar">
+    <!-- Row 1: Compact IDE Toolbar -->
+    <header class="toolbar" role="toolbar" focusgroup="toolbar wrap" aria-label="Workbench controls">
       <div class="tb-brand">
         <span class="tb-mark" aria-hidden="true">Υ</span>
         <span>cheri-cap</span>
       </div>
-      <span class="tb-sep" aria-hidden="true"></span>
+      <span class="tb-sep" role="separator" aria-orientation="vertical"></span>
       <div class="tb-group" role="group" aria-label="Capability encoding format">
         <button type="button" data-fmt="rv64y" aria-pressed="true" class="fmt-btn">RV64Y</button>
         <button type="button" data-fmt="rv32y" aria-pressed="false" class="fmt-btn">RV32Y</button>
@@ -55,52 +55,69 @@
           <span class="wasm-dot" aria-hidden="true"></span>
           <span id="engine-badge">WASM · loading…</span>
         </span>
+        <button type="button" id="share-link-btn" class="icon-btn" title="Copy permalink with current capability state">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+          <span id="share-link-text">Share link</span>
+        </button>
+        <button type="button" id="shortcuts-btn" class="icon-btn" popovertarget="shortcuts-popover" aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)">?</button>
         <button type="button" id="theme-toggle" class="icon-btn" title="Toggle dark / light theme" aria-label="Toggle color theme">
-          <svg class="icon-sun" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+          <svg class="icon-sun" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l1.41 1.41M19.07 4.93l1.41-1.41"/></svg>
           <svg class="icon-moon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
         </button>
       </div>
     </header>
 
-    <!-- Row 2: Pinned Raw 128-bit Register Strip + Live Telemetry -->
+    <div id="shortcuts-popover" popover="auto" class="shortcuts-pop" role="dialog" aria-label="Keyboard shortcuts">
+      <div class="shortcuts-title">Keyboard shortcuts</div>
+      <dl class="shortcuts-list">
+        <div><dt><kbd>1</kbd>–<kbd>4</kbd></dt><dd>Switch format (RV64Y, RV32Y, CC128, Morello)</dd></div>
+        <div><dt><kbd>t</kbd></dt><dd>Toggle validity tag</dd></div>
+        <div><dt><kbd>←</kbd> / <kbd>→</kbd></dt><dd>Step address by granule</dd></div>
+        <div><dt><kbd>Shift</kbd> + <kbd>←</kbd>/<kbd>→</kbd></dt><dd>Step address by 16× granule</dd></div>
+        <div><dt><kbd>/</kbd></dt><dd>Focus instruction input</dd></div>
+        <div><dt><kbd>?</kbd></dt><dd>Toggle shortcuts list</dd></div>
+        <div><dt><kbd>Esc</kbd></dt><dd>Close field editor or popover</dd></div>
+      </dl>
+    </div>
+
+    <!-- Row 2: Unified Capability Register Strip -->
     <div class="regbar">
-      <button type="button" id="tag-toggle-btn" class="tag-btn" aria-pressed="true" title="Toggle architectural validity tag">
+      <button type="button" id="tag-toggle-btn" class="tag-btn" aria-pressed="true" title="Toggle architectural validity tag (t)">
         <span class="tag-led" aria-hidden="true"></span>
-        <span id="tag-toggle-text">TAG = 1</span>
+        <span id="tag-toggle-text">tag 1</span>
       </button>
-      <div class="reg-field">
-        <label id="meta-label" for="meta-input">HI</label>
-        <input id="meta-input" type="text" spellcheck="false" autocomplete="off" />
+
+      <div class="cap-hex-shell">
+        <label for="cap-hex-input" class="visually-hidden">Capability hex value</label>
+        <span id="cap-hex-badge" class="cap-hex-badge hidden" title="In-memory XOR encoding">XOR</span>
+        <div id="cap-hex-wrap" class="cap-hex-wrap">
+          <div id="cap-hex-overlay" class="cap-hex-overlay mono" aria-hidden="true"></div>
+          <input id="cap-hex-input" class="cap-hex-input mono" type="text" spellcheck="false" autocomplete="off" aria-describedby="cap-hex-hint" />
+        </div>
+        <button type="button" id="copy-hex-btn" class="btn btn-icon-copy" title="Copy raw capability hex" aria-label="Copy raw capability hex">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+        </button>
+        <span id="cap-hex-hint" class="visually-hidden">Enter full hex value with optional underscore between metadata and address words.</span>
       </div>
-      <div class="reg-field">
-        <label id="addr-label" for="addr-input">LO</label>
-        <input id="addr-input" type="text" spellcheck="false" autocomplete="off" />
-      </div>
-      <div class="reg-actions">
-        <button type="button" id="copy-gdb-btn" class="btn" title="Copy GDB/LLDB-style capability string">Copy</button>
-        <button type="button" id="copy-hex-btn" class="btn" title="Copy raw 128/64-bit hex">Hex</button>
-      </div>
+
+      <button type="button" id="cap-text-btn" class="cap-text-chip mono" title="Copy formatted capability string">
+        <span id="cap-text-val"></span>
+        <svg class="cap-copy-ic" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+      </button>
+
       <div id="status-bar" class="telemetry-inline" aria-live="polite"></div>
     </div>
 
     <div id="sr-status" class="visually-hidden" role="status" aria-live="polite" aria-atomic="true"></div>
     <div id="wasm-error-banner" class="alert-box hidden" role="alert" style="margin:6px 10px 0"></div>
 
-    <!-- Mobile Pane Tabs (<= 960px only; desktop shows all 4 panes simultaneously) -->
-    <div class="mobile-tabs" role="tablist" aria-label="Workbench panes">
-      <button type="button" role="tab" class="mobile-tab" data-mobile-pane="decode" aria-selected="true" tabindex="0">Decode</button>
-      <button type="button" role="tab" class="mobile-tab" data-mobile-pane="effects" aria-selected="false" tabindex="-1">Instr Effects</button>
-      <button type="button" role="tab" class="mobile-tab" data-mobile-pane="builder" aria-selected="false" tabindex="-1">Bounds</button>
-      <button type="button" role="tab" class="mobile-tab" data-mobile-pane="diff" aria-selected="false" tabindex="-1">Dump</button>
-    </div>
-
     <!-- Main Full-Bleed Resizable Split-Pane Workbench -->
     <main id="workbench" class="workbench" data-mobile-pane="decode">
       <!-- LEFT COLUMN: Bit Layout + Rep Window (Top) | Decoded Capability + Permissions (Bottom) -->
       <div id="col-left" class="col">
-        <section id="pane-bits" class="pane" aria-label="Bit Layout and Representable Window">
+        <section id="pane-bits" class="pane" aria-label="Bit layout and bounds window">
           <div class="pane-hdr">
-            <span class="pane-title">Bit Layout &amp; Bounds Window</span>
+            <span class="pane-title">Bit layout &amp; bounds window</span>
             <span id="bit-hover-info" class="pane-meta">Click any bit to flip · Hover to inspect field</span>
           </div>
           <div class="pane-body">
@@ -123,9 +140,9 @@
 
         <div id="gutter-left-h" class="gutter-h" role="separator" aria-orientation="horizontal" aria-label="Resize bit layout and decoder panes"></div>
 
-        <section id="pane-decode" class="pane" aria-label="Decoded Capability and Permissions">
+        <section id="pane-decode" class="pane" aria-label="Decoded capability and permissions">
           <div class="pane-hdr">
-            <span class="pane-title">Decoded Capability &amp; Permissions</span>
+            <span class="pane-title">Decoded capability &amp; permissions</span>
             <span id="perm-encoding-badge" class="pane-meta"></span>
           </div>
           <div class="pane-body">
@@ -149,9 +166,9 @@
 
       <!-- RIGHT COLUMN: Instruction Effect Simulator (Top) | Bounds Builder / Diff & Dump (Bottom) -->
       <div id="col-right" class="col">
-        <section id="pane-sim" class="pane" aria-label="Simulate Instruction Effects">
+        <section id="pane-sim" class="pane" aria-label="Simulate instruction effects">
           <div class="pane-hdr">
-            <span class="pane-title">Simulate Instruction Effects</span>
+            <span class="pane-title">Simulate instruction effects</span>
             <div class="btn-row">
               <button type="button" id="sim-reset-btn" class="btn btn-sm" title="Reset to Infinite capability">Reset</button>
               <button type="button" id="sim-clear-log-btn" class="btn btn-sm">Clear</button>
@@ -185,11 +202,11 @@
 
         <div id="gutter-right-h" class="gutter-h" role="separator" aria-orientation="horizontal" aria-label="Resize simulator and tools panes"></div>
 
-        <section id="pane-tools" class="pane" aria-label="Bounds Builder and Diff Tools">
+        <section id="pane-tools" class="pane" aria-label="Bounds builder and diff tools">
           <div class="pane-hdr">
             <div class="pane-tabs" role="tablist" aria-label="Secondary workbench tool">
-              <button type="button" role="tab" id="tab-builder" aria-selected="true" tabindex="0" class="pane-tab">Bounds Builder (SCBNDS/CRRL)</button>
-              <button type="button" role="tab" id="tab-diff" aria-selected="false" tabindex="-1" class="pane-tab">Diff &amp; Register Dump</button>
+              <button type="button" role="tab" id="tab-builder" aria-selected="true" tabindex="0" class="pane-tab">Bounds builder (SCBNDS/CRRL)</button>
+              <button type="button" role="tab" id="tab-diff" aria-selected="false" tabindex="-1" class="pane-tab">Diff &amp; register dump</button>
             </div>
             <span id="sweep-caption" class="pane-meta"></span>
           </div>
@@ -197,11 +214,11 @@
             <div role="tabpanel" id="panel-builder" aria-labelledby="tab-builder">
               <div class="bld-row">
                 <div>
-                  <label for="bld-base" class="field-label">Requested Base</label>
+                  <label for="bld-base" class="field-label">Requested base</label>
                   <input id="bld-base" type="text" value="0x0000000010000003" spellcheck="false" />
                 </div>
                 <div>
-                  <label for="bld-len" class="field-label">Requested Length</label>
+                  <label for="bld-len" class="field-label">Requested length</label>
                   <input id="bld-len" type="text" value="0x12345" spellcheck="false" />
                 </div>
                 <div class="btn-row">
@@ -218,16 +235,16 @@
             <div role="tabpanel" id="panel-diff" aria-labelledby="tab-diff" hidden="until-found">
               <div class="stack-sm">
                 <div class="row-between">
-                  <span class="micro-label">Reference Capability XOR Diff</span>
-                  <button type="button" id="diff-snapshot-btn" class="btn btn-sm">Snapshot Current</button>
+                  <span class="micro-label">Reference capability XOR diff</span>
+                  <button type="button" id="diff-snapshot-btn" class="btn btn-sm">Snapshot current</button>
                 </div>
                 <div class="grid-2">
                   <div>
-                    <label for="diff-ref-meta" class="field-label">Ref Metadata (Hi)</label>
+                    <label for="diff-ref-meta" class="field-label">Ref metadata (hi)</label>
                     <input id="diff-ref-meta" type="text" spellcheck="false" />
                   </div>
                   <div>
-                    <label for="diff-ref-addr" class="field-label">Ref Address (Lo)</label>
+                    <label for="diff-ref-addr" class="field-label">Ref address (lo)</label>
                     <input id="diff-ref-addr" type="text" spellcheck="false" />
                   </div>
                 </div>
@@ -235,8 +252,8 @@
 
                 <div class="divider-top stack-sm">
                   <div class="row-between">
-                    <span class="micro-label">Batch Register Dump</span>
-                    <button type="button" id="dump-sample-btn" class="btn btn-sm">Load Sample</button>
+                    <span class="micro-label">Batch register dump</span>
+                    <button type="button" id="dump-sample-btn" class="btn btn-sm">Load sample</button>
                   </div>
                   <label for="dump-input" class="visually-hidden">Paste register dump lines</label>
                   <textarea id="dump-input" rows="3" spellcheck="false" placeholder="cra 0x0000000000000000 0x0000000080001000 tag=1"></textarea>
@@ -263,6 +280,26 @@
         </section>
       </div>
     </main>
+
+    <!-- Mobile Fixed Bottom Navigation (<= 960px only) -->
+    <nav class="mobile-nav" role="tablist" aria-label="Workbench panes">
+      <button type="button" role="tab" class="mobile-tab" data-mobile-pane="decode" aria-selected="true" tabindex="0">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="7" height="6"/><rect x="14" y="4" width="7" height="6"/><rect x="3" y="14" width="18" height="6"/></svg>
+        <span>Decode</span>
+      </button>
+      <button type="button" role="tab" class="mobile-tab" data-mobile-pane="effects" aria-selected="false" tabindex="-1">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+        <span>Effects</span>
+      </button>
+      <button type="button" role="tab" class="mobile-tab" data-mobile-pane="builder" aria-selected="false" tabindex="-1">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="3" y1="12" x2="21" y2="12"/><line x1="6" y1="7" x2="6" y2="17"/><line x1="18" y1="7" x2="18" y2="17"/></svg>
+        <span>Bounds</span>
+      </button>
+      <button type="button" role="tab" class="mobile-tab" data-mobile-pane="diff" aria-selected="false" tabindex="-1">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16"/><line x1="3" y1="10" x2="21" y2="10"/><line x1="9" y1="10" x2="9" y2="20"/></svg>
+        <span>Dump</span>
+      </button>
+    </nav>
   </div>
 
   <script type="module" src="src/main.js"></script>

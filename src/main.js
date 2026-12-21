@@ -1,6 +1,14 @@
 // Application state, event wiring, resizable splitters, theme toggle, and bootstrap.
 
-import { fmtHex, parseNumInput, permSummaryString, setBits } from './format.js';
+import {
+  decodeStateHash,
+  encodeStateHash,
+  fmtHex,
+  formatCapText,
+  parseCapHexInput,
+  parseNumInput,
+  setBits,
+} from './format.js';
 import { CC128_MEM_XOR_MASK, FORMATS, OTYPES } from './formats.js';
 import {
   renderBatchDump,
@@ -8,6 +16,7 @@ import {
   renderBuilder,
   renderDiff,
   renderInspector,
+  renderRegBar,
   renderRepDiagram,
   renderSimTrace,
   renderStatusBar,
@@ -20,6 +29,8 @@ import {
   makeInfiniteCap,
   replaceBoundsBits,
 } from './wasm.js';
+
+const FMT_ORDER = ['rv64y', 'rv32y', 'cc128', 'cc128m'];
 
 const state = {
   fmtId: 'rv64y',
@@ -34,6 +45,8 @@ const state = {
 };
 
 let sliderAnchor = null;
+let booted = false;
+let hashTimer = null;
 
 function announce(msg) {
   const el = document.getElementById('sr-status');
@@ -42,13 +55,54 @@ function announce(msg) {
   requestAnimationFrame(() => { el.textContent = msg; });
 }
 
+function scheduleHashSync() {
+  if (!booted) return;
+  clearTimeout(hashTimer);
+  hashTimer = setTimeout(() => {
+    const nextHash = `#${encodeStateHash(state)}`;
+    if (location.hash !== nextHash) {
+      history.replaceState(null, '', nextHash);
+    }
+  }, 250);
+}
+
+function flushHashSync() {
+  clearTimeout(hashTimer);
+  const nextHash = `#${encodeStateHash(state)}`;
+  if (location.hash !== nextHash) {
+    history.replaceState(null, '', nextHash);
+  }
+}
+
+function applyHashState(hashStr) {
+  const parsed = decodeStateHash(hashStr, FMT_ORDER);
+  if (!parsed) return false;
+  const fmt = FORMATS[parsed.fmtId];
+  state.fmtId = parsed.fmtId;
+  state.lvbits = parsed.lvbits;
+  state.cc128MemXor = parsed.cc128MemXor;
+  state.metaRaw = parsed.metaRaw & fmt.metaMask;
+  state.addr = parsed.addr & fmt.addrMask;
+  state.tag = parsed.tag;
+  const lvCb = document.getElementById('zylevels1-toggle');
+  if (lvCb) lvCb.checked = Boolean(state.lvbits);
+  const lvLbl = document.querySelector('#zylevels1-wrap .mono');
+  if (lvLbl) lvLbl.textContent = `lvbits=${state.lvbits}`;
+  const xorCb = document.getElementById('cc128-xor-toggle');
+  if (xorCb) xorCb.checked = Boolean(state.cc128MemXor);
+  const inf = makeInfiniteCap(state.fmtId, state.lvbits);
+  state.refMetaRaw = inf.metaRaw;
+  state.refAddr = 0n;
+  renderAll();
+  return true;
+}
+
 function currentCap() {
   return decodeCapability(state.fmtId, state.metaRaw, state.addr, state.tag, { lvbits: state.lvbits });
 }
 
 function renderAll() {
   const cap = currentCap();
-  const fmt = FORMATS[state.fmtId];
 
   const badge = document.getElementById('engine-badge');
   if (badge) badge.textContent = 'WASM · cheri-compressed-cap';
@@ -62,31 +116,16 @@ function renderAll() {
   const tagBtn = document.getElementById('tag-toggle-btn');
   tagBtn.setAttribute('aria-pressed', String(cap.tag));
   const tagText = document.getElementById('tag-toggle-text');
-  if (tagText) tagText.textContent = cap.tag ? 'TAG = 1' : 'TAG = 0';
+  if (tagText) tagText.textContent = cap.tag ? 'tag 1' : 'tag 0';
 
-  document.getElementById('meta-label').textContent = state.fmtId === 'cc128'
-    ? (state.cc128MemXor ? 'HI (XOR)' : 'HI (RAW)')
-    : 'HI';
-  document.getElementById('addr-label').textContent = state.fmtId === 'cc128m' ? 'LO (TBI+VA)' : 'LO';
-
-  const metaDisplay = (state.fmtId === 'cc128' && state.cc128MemXor) ? cap.metaMem : cap.metaRaw;
-  const metaInput = document.getElementById('meta-input');
-  const addrInput = document.getElementById('addr-input');
-  if (document.activeElement !== metaInput) {
-    metaInput.value = fmtHex(metaDisplay, fmt.hexDigits);
-    metaInput.removeAttribute('aria-invalid');
-  }
-  if (document.activeElement !== addrInput) {
-    addrInput.value = fmtHex(cap.addr, fmt.hexDigits);
-    addrInput.removeAttribute('aria-invalid');
-  }
-
+  renderRegBar(cap, state);
   renderStatusBar(cap, state);
   renderBitRibbon(cap, state, renderAll);
   renderRepDiagram(cap, state, sliderAnchor);
   renderInspector(cap, state, renderAll);
   if (!document.getElementById('panel-builder').hasAttribute('hidden')) renderBuilder(state);
   if (!document.getElementById('panel-diff').hasAttribute('hidden')) renderDiff(cap, state);
+  scheduleHashSync();
 }
 
 function applyPreset(name) {
@@ -96,6 +135,21 @@ function applyPreset(name) {
   state.tag = preset.tag;
   const presetSel = document.getElementById('preset-select');
   if (presetSel) presetSel.value = name;
+  renderAll();
+}
+
+function stepAddrByGranule(dir, mult = 1n) {
+  const cap = currentCap();
+  if (cap.bounds.malformed) return;
+  const fmt = FORMATS[state.fmtId];
+  const delta = cap.bounds.granularity * mult * BigInt(dir);
+  if (state.fmtId === 'cc128m') {
+    const tbi = state.addr & 0xff00000000000000n;
+    const nextLo = (cap.bounds.boundsAddr + delta) & 0x00ffffffffffffffn;
+    state.addr = tbi | nextLo;
+  } else {
+    state.addr = (state.addr + delta) & fmt.addrMask;
+  }
   renderAll();
 }
 
@@ -289,23 +343,27 @@ function wireControls() {
     renderAll();
   });
 
-  document.getElementById('meta-input').addEventListener('input', e => {
+  const capHexInput = document.getElementById('cap-hex-input');
+  const capHexWrap = document.getElementById('cap-hex-wrap');
+  const capHexOverlay = document.getElementById('cap-hex-overlay');
+  capHexInput.addEventListener('scroll', () => {
+    if (capHexOverlay) capHexOverlay.scrollLeft = capHexInput.scrollLeft;
+  });
+  capHexInput.addEventListener('input', () => {
     const fmt = FORMATS[state.fmtId];
-    const parsed = parseNumInput(e.target.value);
-    e.target.toggleAttribute('aria-invalid', parsed === null);
-    if (parsed === null) return;
-    const v = parsed & fmt.metaMask;
-    state.metaRaw = (state.fmtId === 'cc128' && state.cc128MemXor) ? (v ^ CC128_MEM_XOR_MASK) : v;
+    const parsed = parseCapHexInput(capHexInput.value, fmt);
+    capHexInput.toggleAttribute('aria-invalid', parsed === null);
+    if (capHexOverlay) capHexOverlay.scrollLeft = capHexInput.scrollLeft;
+    if (parsed === null) {
+      capHexWrap?.classList.add('is-raw');
+      return;
+    }
+    state.metaRaw = (state.fmtId === 'cc128' && state.cc128MemXor) ? (parsed.hi ^ CC128_MEM_XOR_MASK) : parsed.hi;
+    state.addr = parsed.lo;
     renderAll();
   });
-
-  document.getElementById('addr-input').addEventListener('input', e => {
-    const fmt = FORMATS[state.fmtId];
-    const parsed = parseNumInput(e.target.value);
-    e.target.toggleAttribute('aria-invalid', parsed === null);
-    if (parsed === null) return;
-    state.addr = parsed & fmt.addrMask;
-    renderAll();
+  capHexInput.addEventListener('blur', () => {
+    renderRegBar(currentCap(), state);
   });
 
   const cursorSlider = document.getElementById('cursor-slider');
@@ -339,27 +397,46 @@ function wireControls() {
     renderAll();
   });
 
-  document.getElementById('copy-gdb-btn').addEventListener('click', () => {
+  const copyText = async (txt, okMsg) => {
+    try {
+      await navigator.clipboard.writeText(txt);
+      announce(okMsg);
+      return true;
+    } catch {
+      announce('Copy failed');
+      return false;
+    }
+  };
+
+  document.getElementById('cap-text-btn').addEventListener('click', async () => {
     const cap = currentCap();
-    const fmt = FORMATS[state.fmtId];
-    const txt = `${fmtHex(cap.addr, fmt.hexDigits)} [${permSummaryString(cap, state.lvbits)},${fmtHex(cap.bounds.base, 0)}-${fmtHex(cap.bounds.top, 0)}] (tag=${cap.tag ? 1 : 0}, ${cap.meta.otypeName})`;
-    navigator.clipboard?.writeText(txt);
-    const btn = document.getElementById('copy-gdb-btn');
-    btn.textContent = 'Copied!';
-    announce('Copied formatted capability string');
-    setTimeout(() => { btn.textContent = 'Copy'; }, 1200);
+    const txt = formatCapText(cap, state.lvbits);
+    const valEl = document.getElementById('cap-text-val');
+    if (await copyText(txt, 'Copied formatted capability string')) {
+      if (valEl) {
+        valEl.textContent = 'Copied!';
+        setTimeout(() => { valEl.textContent = formatCapText(currentCap(), state.lvbits); }, 1100);
+      }
+    }
   });
 
-  document.getElementById('copy-hex-btn').addEventListener('click', () => {
+  document.getElementById('copy-hex-btn').addEventListener('click', async () => {
     const cap = currentCap();
     const fmt = FORMATS[state.fmtId];
     const m = (state.fmtId === 'cc128' && state.cc128MemXor) ? cap.metaMem : cap.metaRaw;
     const txt = `${fmtHex(m, fmt.hexDigits)}_${fmtHex(cap.addr, fmt.hexDigits).slice(2)}`;
-    navigator.clipboard?.writeText(txt);
-    const btn = document.getElementById('copy-hex-btn');
-    btn.textContent = 'Copied!';
-    announce('Copied raw capability hex');
-    setTimeout(() => { btn.textContent = 'Hex'; }, 1200);
+    await copyText(txt, 'Copied raw capability hex');
+  });
+
+  document.getElementById('share-link-btn').addEventListener('click', async () => {
+    flushHashSync();
+    const labelEl = document.getElementById('share-link-text');
+    if (await copyText(location.href, 'Copied share link')) {
+      if (labelEl) {
+        labelEl.textContent = 'Copied!';
+        setTimeout(() => { labelEl.textContent = 'Share link'; }, 1200);
+      }
+    }
   });
 
   ['bld-base', 'bld-len'].forEach(id => document.getElementById(id).addEventListener('input', () => renderBuilder(state)));
@@ -486,11 +563,117 @@ function wireControls() {
   });
 }
 
+function wireShortcutsAndPopover() {
+  const pop = document.getElementById('shortcuts-popover');
+  const btn = document.getElementById('shortcuts-btn');
+  if (pop && btn) {
+    pop.addEventListener('toggle', ({ newState }) => {
+      if (newState !== 'open' || CSS.supports('position-area', 'block-end')) return;
+      const t = btn.getBoundingClientRect();
+      const m = pop.getBoundingClientRect();
+      const below = t.bottom + m.height + 6 <= innerHeight;
+      pop.style.top = `${below ? t.bottom + 4 : Math.max(8, t.top - m.height - 4)}px`;
+      pop.style.left = `${Math.max(8, Math.min(t.right - m.width, innerWidth - m.width - 8))}px`;
+    });
+  }
+
+  document.addEventListener('keydown', (e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const target = e.target;
+    const isEditable = target instanceof Element && (
+      target.matches('input, textarea, select, [contenteditable=""], [contenteditable="true"]')
+    );
+    if (e.key === 'Escape') {
+      if (pop?.matches(':popover-open')) {
+        pop.hidePopover?.();
+      }
+      return;
+    }
+    if (isEditable) return;
+
+    if (['1', '2', '3', '4'].includes(e.key)) {
+      const fmtId = FMT_ORDER[Number(e.key) - 1];
+      if (fmtId && fmtId !== state.fmtId) {
+        state.fmtId = fmtId;
+        applyPreset('stack');
+        const inf = makeInfiniteCap(state.fmtId, state.lvbits);
+        state.refMetaRaw = inf.metaRaw;
+        state.refAddr = 0n;
+        renderAll();
+        announce(`Switched format to ${FORMATS[fmtId].name}`);
+      }
+      return;
+    }
+    if (e.key === 't' || e.key === 'T') {
+      state.tag = !state.tag;
+      renderAll();
+      announce(`Validity tag ${state.tag ? '1' : '0'}`);
+      return;
+    }
+    if (e.key === '/') {
+      const instrInput = document.getElementById('sim-cmd-input') || document.getElementById('sim-arg') || document.getElementById('sim-op');
+      if (instrInput) {
+        e.preventDefault();
+        if (window.innerWidth <= 960) setMobilePane('effects');
+        instrInput.focus();
+      }
+      return;
+    }
+    if (e.key === '?') {
+      if (pop?.togglePopover) {
+        e.preventDefault();
+        pop.togglePopover();
+      }
+      return;
+    }
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+      const ae = document.activeElement;
+      const inWidget = ae instanceof Element && Boolean(ae.closest('[role="tablist"], [role="toolbar"], .bit-btn, .fld-hdr'));
+      const canStep = ae === document.body || (ae instanceof Element && Boolean(ae.closest('[data-ruler-focus]')));
+      if (!inWidget && canStep) {
+        e.preventDefault();
+        stepAddrByGranule(e.key === 'ArrowRight' ? 1 : -1, e.shiftKey ? 16n : 1n);
+      }
+    }
+  });
+}
+
+function wireToolbarFocusgroup() {
+  if ('focusGroup' in HTMLElement.prototype) return;
+  const bar = document.querySelector('.toolbar[role="toolbar"]');
+  if (!bar) return;
+  const items = Array.from(bar.querySelectorAll('button:not([disabled])'));
+  if (!items.length) return;
+  items.forEach((b, i) => { b.tabIndex = i === 0 ? 0 : -1; });
+  bar.addEventListener('focusin', ({ target }) => {
+    if (items.includes(target)) {
+      items.forEach((b) => { b.tabIndex = b === target ? 0 : -1; });
+    }
+  });
+  bar.addEventListener('keydown', (e) => {
+    if (e.target.tagName !== 'BUTTON') return;
+    const idx = items.indexOf(e.target);
+    if (idx < 0) return;
+    const rtl = getComputedStyle(bar).direction === 'rtl';
+    let nextIdx = null;
+    if (e.key === 'ArrowRight') nextIdx = (idx + (rtl ? -1 : 1) + items.length) % items.length;
+    else if (e.key === 'ArrowLeft') nextIdx = (idx + (rtl ? 1 : -1) + items.length) % items.length;
+    else if (e.key === 'Home') nextIdx = 0;
+    else if (e.key === 'End') nextIdx = items.length - 1;
+    if (nextIdx !== null) {
+      e.preventDefault();
+      items[nextIdx].focus();
+    }
+  });
+}
+
 async function boot() {
   wireThemeToggle();
   wireSplitters();
   wireSecondaryTabs();
   wireMobileTabs();
+  wireToolbarFocusgroup();
+  wireShortcutsAndPopover();
   try {
     await initWasm();
   } catch (err) {
@@ -507,8 +690,12 @@ async function boot() {
   const initInf = makeInfiniteCap('rv64y', state.lvbits);
   state.refMetaRaw = initInf.metaRaw;
   state.refAddr = 0n;
-  applyPreset('stack');
+  if (!applyHashState(location.hash)) {
+    applyPreset('stack');
+  }
   document.getElementById('dump-sample-btn').click();
+  addEventListener('hashchange', () => applyHashState(location.hash));
+  booted = true;
 }
 
 boot();

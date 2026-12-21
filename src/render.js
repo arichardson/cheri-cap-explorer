@@ -5,6 +5,7 @@ import {
   escapeHtml,
   fmtBytes,
   fmtHex,
+  formatCapText,
   getBits,
   parseNumInput,
   permSummaryString,
@@ -20,8 +21,50 @@ import {
   RVY_PERM_BITS,
   decodeRv32yApM,
   getBitFields,
+  getHexFieldMap,
 } from './formats.js';
 import { computeBoundsEncoding, decodeCapability, setRvyPerms } from './wasm.js';
+
+export function renderRegBar(cap, state) {
+  const fmt = FORMATS[state.fmtId];
+  const metaDisplay = (state.fmtId === 'cc128' && state.cc128MemXor) ? cap.metaMem : cap.metaRaw;
+  const hiHex = metaDisplay.toString(16).padStart(fmt.hexDigits, '0');
+  const loHex = cap.addr.toString(16).padStart(fmt.hexDigits, '0');
+  const canonical = `0x${hiHex}_${loHex}`;
+
+  const badge = document.getElementById('cap-hex-badge');
+  if (badge) badge.classList.toggle('hidden', !(state.fmtId === 'cc128' && state.cc128MemXor));
+
+  const overlay = document.getElementById('cap-hex-overlay');
+  if (overlay) {
+    const nibMap = getHexFieldMap(state.fmtId, cap.bounds.ef, state.lvbits);
+    const hiHtml = Array.from(hiHex).map((ch, i) => {
+      const m = nibMap[i] || { cls: 'fld-res', fieldIds: [] };
+      return `<span class="hex-nib ${m.cls}" data-fields="${m.fieldIds.join(' ')}">${ch}</span>`;
+    }).join('');
+    let loHtml;
+    if (state.fmtId === 'cc128m') {
+      loHtml = `<span class="cap-hex-tbi" title="TBI flags (addr[63:56])">${loHex.slice(0, 2)}</span><span class="cap-hex-lo">${loHex.slice(2)}</span>`;
+    } else {
+      loHtml = `<span class="cap-hex-lo">${loHex}</span>`;
+    }
+    overlay.innerHTML = `<span class="cap-hex-sep">0x</span>${hiHtml}<span class="cap-hex-sep">_</span>${loHtml}`;
+  }
+
+  const hexInput = document.getElementById('cap-hex-input');
+  const hexWrap = document.getElementById('cap-hex-wrap');
+  if (hexInput && document.activeElement !== hexInput) {
+    hexInput.value = canonical;
+    hexInput.removeAttribute('aria-invalid');
+    hexWrap?.classList.remove('is-raw');
+  } else if (hexInput && hexWrap) {
+    const isExact = hexInput.value === canonical;
+    hexWrap.classList.toggle('is-raw', !isExact);
+  }
+
+  const textVal = document.getElementById('cap-text-val');
+  if (textVal) textVal.textContent = formatCapText(cap, state.lvbits);
+}
 
 export function renderStatusBar(cap, state) {
   const b = cap.bounds;
@@ -36,20 +79,18 @@ export function renderStatusBar(cap, state) {
     return `<span class="tele-item"><span class="tele-dot" style="background:${dotColor}"></span><span class="${cls}">${txt}</span></span>`;
   };
 
-  if (b.malformed) items.push(item('MALFORMED BOUNDS', 'err'));
-  else if (b.nonCanonicalInfinite) items.push(item('NON-CANONICAL INFINITE (E=63)', 'warn'));
-  else if (b.isInfinite) items.push(item('INFINITE BOUNDS', 'accent'));
-  else if (b.inBounds) items.push(item('IN-BOUNDS', 'ok'));
-  else items.push(item('OUT-OF-BOUNDS (REPRESENTABLE)', 'warn'));
+  if (b.malformed) items.push(item('malformed bounds', 'err'));
+  else if (b.nonCanonicalInfinite) items.push(item('non-canonical infinite (E=63)', 'warn'));
+  else if (b.isInfinite) items.push(item('infinite', 'accent'));
+  else if (b.inBounds) items.push(item('in-bounds', 'ok'));
+  else items.push(item('oob (rep)', 'warn'));
 
-  items.push(item(cap.meta.sealed ? cap.meta.otypeName.toUpperCase() : 'UNSEALED', cap.meta.sealed ? 'warn' : ''));
-  items.push(`<span class="tele-item">PERMS: <strong style="color:var(--ink)">${escapeHtml(permSummaryString(cap, state.lvbits))}</strong></span>`);
-  if (cap.meta.permsValid === false) items.push(item('ILLEGAL PERMS ENCODING', 'err'));
+  if (cap.meta.permsValid === false) items.push(item('illegal perms', 'err'));
   if (cap.fmtId === 'cc128m' && cap.meta.flags !== 0) {
-    items.push(item(`TBI: 0x${cap.meta.flags.toString(16).padStart(2, '0')}`, 'accent'));
+    items.push(item(`TBI 0x${cap.meta.flags.toString(16).padStart(2, '0')}`, 'accent'));
   }
-  if (cap.meta.hasReservedSet) items.push(item('RESERVED BITS SET', 'err'));
-  items.push(`<span class="tele-item muted">E=${b.E} &middot; gran=${fmtBytes(b.granularity)}</span>`);
+  if (cap.meta.hasReservedSet) items.push(item('res ≠ 0', 'err'));
+  items.push(`<span class="tele-item muted">E=${b.E} · gran=${fmtBytes(b.granularity)}</span>`);
   document.getElementById('status-bar').innerHTML = items.join('');
 }
 

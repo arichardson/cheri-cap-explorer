@@ -55,111 +55,172 @@ export function morelloBoundsAddr(addr) {
   return c;
 }
 
+const FIELD_TARGETS = Object.freeze({
+  sdp: ['perms', 'sdp'],
+  uperms: ['perms', 'sdp'],
+  ap: ['perms'],
+  hwperms: ['perms'],
+  level: ['perms'],
+  mode: ['mode', 'perms'],
+  flags: ['mode', 'perms'],
+  exg: ['mode', 'perms'],
+  otype: ['type'],
+  ef: ['exp', 'gran', 'base', 'top', 'rep'],
+  le: ['exp', 'gran', 'base', 'top', 'rep'],
+  te: ['exp', 'gran', 'base', 'top', 'rep'],
+  be: ['exp', 'gran', 'base', 'top', 'rep'],
+  top: ['top', 'length', 'bt'],
+  bottom: ['base', 'length', 'bt', 'rep'],
+  res: ['reserved'],
+  res0: ['reserved'],
+  res1: ['reserved'],
+});
+
 export function getBitFields(fmtId, ef, lvbits = 1) {
   const lv = lvbits ? 1 : 0;
   const f = FORMATS[fmtId].fields;
-  const seg = (name, range, cls, desc) => ({ name, hi: range.hi, lo: range.lo, cls, desc });
+  const seg = (id, name, shortName, range, cls, desc) => ({
+    id,
+    name,
+    shortName,
+    hi: range.hi,
+    lo: range.lo,
+    cls,
+    desc,
+    targets: FIELD_TARGETS[id] || [],
+  });
 
   if (fmtId === 'rv64y') {
     const base = [
-      seg('SDP', f.SDP, 'fld-sdp', 'Software-Defined Permissions'),
+      seg('sdp', 'SDP', 'SDP', f.SDP, 'fld-sdp', 'Software-Defined Permissions'),
       ...(lv
         ? [
-            seg('Res1', f.RESERVED1, 'fld-res', 'Reserved1 (must be 0)'),
-            seg('AP', f.AP, 'fld-ap', 'Architectural Perms: SL,LG,LM,ASR,X,R,W,C'),
+            seg('res1', 'Res1', 'R1', f.RESERVED1, 'fld-res', 'Reserved1 (must be 0)'),
+            seg('ap', 'AP', 'AP', f.AP, 'fld-ap', 'Architectural Perms: SL,LG,LM,ASR,X,R,W,C'),
           ]
         : [
-            { name: 'Res1', hi: f.RESERVED1.hi, lo: f.AP.hi - 1, cls: 'fld-res', desc: 'Reserved (includes AP[7:6] without Zylevels1)' },
-            { name: 'AP', hi: f.AP.hi - 2, lo: f.AP.lo, cls: 'fld-ap', desc: 'Architectural Perms: LM,ASR,X,R,W,C' },
+            seg('res1', 'Res1', 'R1', { hi: f.RESERVED1.hi, lo: f.AP.hi - 1 }, 'fld-res', 'Reserved (includes AP[7:6] without Zylevels1)'),
+            seg('ap', 'AP', 'AP', { hi: f.AP.hi - 2, lo: f.AP.lo }, 'fld-ap', 'Architectural Perms: LM,ASR,X,R,W,C'),
           ]),
-      seg('P', f.MODE, 'fld-mode', 'Pointer Mode (0=Cap, 1=Int, valid if X=1)'),
+      seg('mode', 'P', 'P', f.MODE, 'fld-mode', 'Pointer Mode (0=Cap, 1=Int, valid if X=1)'),
       lv
-        ? seg('G', f.LEVEL, 'fld-gl', 'Global flag (Zylevels1)')
-        : seg('Res', f.LEVEL, 'fld-res', 'Reserved 0 (G requires Zylevels1)'),
-      seg('Reserved0', f.RESERVED0, 'fld-res', 'Reserved0 (must be 0)'),
-      seg('CT', f.OTYPE, 'fld-ct', 'Cap Type (0=Unsealed, 1=Sentry)'),
-      seg('EF', f.EF, 'fld-ef', 'Exponent Format (1 => E=0, 0 => internal E)'),
+        ? seg('level', 'G', 'G', f.LEVEL, 'fld-gl', 'Global flag (Zylevels1)')
+        : seg('res', 'Res', 'R', f.LEVEL, 'fld-res', 'Reserved 0 (G requires Zylevels1)'),
+      seg('res0', 'Reserved0', 'R0', f.RESERVED0, 'fld-res', 'Reserved0 (must be 0)'),
+      seg('otype', 'CT', 'CT', f.OTYPE, 'fld-ct', 'Cap Type (0=Unsealed, 1=Sentry)'),
+      seg('ef', 'EF', 'EF', f.EF, 'fld-ef', 'Exponent Format (1 => E=0, 0 => internal E)'),
     ];
     if (ef === 1) {
       return [...base,
-        seg('T[11:0]', f.EXP_ZERO_TOP, 'fld-t', 'Top mantissa bits [11:0]'),
-        seg('B[13:0]', f.EXP_ZERO_BOTTOM, 'fld-b', 'Base mantissa bits [13:0]'),
+        seg('top', 'T[11:0]', 'T', f.EXP_ZERO_TOP, 'fld-t', 'Top mantissa bits [11:0]'),
+        seg('bottom', 'B[13:0]', 'B', f.EXP_ZERO_BOTTOM, 'fld-b', 'Base mantissa bits [13:0]'),
       ];
     }
     return [...base,
-      seg('T[11:3]', f.EXP_NONZERO_TOP, 'fld-t', 'Top mantissa bits [11:3]'),
-      seg('TE', f.TE, 'fld-exp', 'Exponent high bits'),
-      seg('B[13:3]', f.EXP_NONZERO_BOTTOM, 'fld-b', 'Base mantissa bits [13:3]'),
-      seg('BE', f.BE, 'fld-exp', 'Exponent low bits'),
+      seg('top', 'T[11:3]', 'T', f.EXP_NONZERO_TOP, 'fld-t', 'Top mantissa bits [11:3]'),
+      seg('te', 'TE', 'TE', f.TE, 'fld-exp', 'Exponent high bits'),
+      seg('bottom', 'B[13:3]', 'B', f.EXP_NONZERO_BOTTOM, 'fld-b', 'Base mantissa bits [13:3]'),
+      seg('be', 'BE', 'BE', f.BE, 'fld-exp', 'Exponent low bits'),
     ];
   }
 
   if (fmtId === 'rv32y') {
     const base = [
-      seg('SDP', f.SDP, 'fld-sdp', 'Software-Defined Permissions'),
-      seg('AP', f.AP_M, 'fld-ap', 'Compressed 4-Quadrant Perms + P bit'),
+      seg('sdp', 'SDP', 'SD', f.SDP, 'fld-sdp', 'Software-Defined Permissions'),
+      seg('ap', 'AP', 'AP', f.AP_M, 'fld-ap', 'Compressed 4-Quadrant Perms + P bit'),
       lv
-        ? seg('G', f.LEVEL, 'fld-gl', 'Global flag (Zylevels1)')
-        : seg('Res', f.LEVEL, 'fld-res', 'Reserved 0 (G requires Zylevels1)'),
-      { name: 'Res', hi: f.RESERVED1.hi, lo: f.RESERVED0.lo, cls: 'fld-res', desc: 'Reserved' },
-      seg('CT', f.OTYPE, 'fld-ct', 'Cap Type (0=Unsealed, 1=Sentry)'),
-      seg('EF', f.EF, 'fld-ef', 'Exponent Format (1 => E=0, 0 => internal E)'),
-      seg('LE', f.LEN_MSB, ef === 1 ? 'fld-t' : 'fld-exp', ef === 1 ? 'Length MSB (when EF=1)' : 'Exponent MSB (when EF=0)'),
+        ? seg('level', 'G', 'G', f.LEVEL, 'fld-gl', 'Global flag (Zylevels1)')
+        : seg('res', 'Res', 'R', f.LEVEL, 'fld-res', 'Reserved 0 (G requires Zylevels1)'),
+      seg('res0', 'Res', 'R', { hi: f.RESERVED1.hi, lo: f.RESERVED0.lo }, 'fld-res', 'Reserved'),
+      seg('otype', 'CT', 'CT', f.OTYPE, 'fld-ct', 'Cap Type (0=Unsealed, 1=Sentry)'),
+      seg('ef', 'EF', 'EF', f.EF, 'fld-ef', 'Exponent Format (1 => E=0, 0 => internal E)'),
+      seg('le', 'LE', 'LE', f.LEN_MSB, ef === 1 ? 'fld-t' : 'fld-exp', ef === 1 ? 'Length MSB (when EF=1)' : 'Exponent MSB (when EF=0)'),
     ];
     if (ef === 1) {
       return [...base,
-        seg('T[7:0]', f.EXP_ZERO_TOP, 'fld-t', 'Top mantissa bits [7:0]'),
-        seg('B[9:0]', f.EXP_ZERO_BOTTOM, 'fld-b', 'Base mantissa bits [9:0]'),
+        seg('top', 'T[7:0]', 'T', f.EXP_ZERO_TOP, 'fld-t', 'Top mantissa bits [7:0]'),
+        seg('bottom', 'B[9:0]', 'B', f.EXP_ZERO_BOTTOM, 'fld-b', 'Base mantissa bits [9:0]'),
       ];
     }
     return [...base,
-      seg('T[7:2]', f.EXP_NONZERO_TOP, 'fld-t', 'Top mantissa bits [7:2]'),
-      seg('TE', f.TE, 'fld-exp', 'Exponent high bits'),
-      seg('B[9:2]', f.EXP_NONZERO_BOTTOM, 'fld-b', 'Base mantissa bits [9:2]'),
-      seg('BE', f.BE, 'fld-exp', 'Exponent low bits'),
+      seg('top', 'T[7:2]', 'T', f.EXP_NONZERO_TOP, 'fld-t', 'Top mantissa bits [7:2]'),
+      seg('te', 'TE', 'TE', f.TE, 'fld-exp', 'Exponent high bits'),
+      seg('bottom', 'B[9:2]', 'B', f.EXP_NONZERO_BOTTOM, 'fld-b', 'Base mantissa bits [9:2]'),
+      seg('be', 'BE', 'BE', f.BE, 'fld-exp', 'Exponent low bits'),
     ];
   }
 
   if (fmtId === 'cc128m') {
     const base = [
-      { name: 'HWPERMS[17:6]', hi: f.ALL_PERMS.hi, lo: f.UPERMS.hi + 1, cls: 'fld-ap', desc: 'Morello HW Perms' },
-      seg('U[3:0]', f.UPERMS, 'fld-sdp', 'Embedded User Permissions'),
-      { name: 'Ex/G', hi: f.UPERMS.lo - 1, lo: f.ALL_PERMS.lo, cls: 'fld-mode', desc: 'Executive & Global' },
-      seg('OTYPE', f.OTYPE, 'fld-ct', 'Object Type (0=Unsealed, 1=RB, 2=LPB, 3=LB)'),
-      seg('IE', f.IE, 'fld-ef', 'In-memory IE (1 => E=0, 0 => inverted internal E)'),
+      seg('hwperms', 'HWPERMS[17:6]', 'HW', { hi: f.ALL_PERMS.hi, lo: f.UPERMS.hi + 1 }, 'fld-ap', 'Morello HW Perms'),
+      seg('uperms', 'U[3:0]', 'U', f.UPERMS, 'fld-sdp', 'Embedded User Permissions'),
+      seg('exg', 'Ex/G', 'EG', { hi: f.UPERMS.lo - 1, lo: f.ALL_PERMS.lo }, 'fld-mode', 'Executive & Global'),
+      seg('otype', 'OTYPE', 'OT', f.OTYPE, 'fld-ct', 'Object Type (0=Unsealed, 1=RB, 2=LPB, 3=LB)'),
+      seg('ef', 'IE', 'IE', f.IE, 'fld-ef', 'In-memory IE (1 => E=0, 0 => inverted internal E)'),
     ];
     if (ef === 1) {
       return [...base,
-        seg('T[13:0]', f.EXP_ZERO_TOP, 'fld-t', 'Top mantissa [13:0]'),
-        seg('B[15:0]', f.EXP_ZERO_BOTTOM, 'fld-b', 'Base mantissa [15:0]'),
+        seg('top', 'T[13:0]', 'T', f.EXP_ZERO_TOP, 'fld-t', 'Top mantissa [13:0]'),
+        seg('bottom', 'B[15:0]', 'B', f.EXP_ZERO_BOTTOM, 'fld-b', 'Base mantissa [15:0]'),
       ];
     }
     return [...base,
-      seg('T[13:3]', f.EXP_NONZERO_TOP, 'fld-t', 'Top mantissa [13:3]'),
-      seg('~TE', f.TE, 'fld-exp', 'Inverted Exponent high bits'),
-      seg('B[15:3]', f.EXP_NONZERO_BOTTOM, 'fld-b', 'Base mantissa [15:3]'),
-      seg('~BE', f.BE, 'fld-exp', 'Inverted Exponent low bits'),
+      seg('top', 'T[13:3]', 'T', f.EXP_NONZERO_TOP, 'fld-t', 'Top mantissa [13:3]'),
+      seg('te', '~TE', 'TE', f.TE, 'fld-exp', 'Inverted Exponent high bits'),
+      seg('bottom', 'B[15:3]', 'B', f.EXP_NONZERO_BOTTOM, 'fld-b', 'Base mantissa [15:3]'),
+      seg('be', '~BE', 'BE', f.BE, 'fld-exp', 'Inverted Exponent low bits'),
     ];
   }
 
   const base = [
-    seg('UPERMS', f.UPERMS, 'fld-sdp', 'User Permissions'),
-    seg('HWPERMS', f.HWPERMS, 'fld-ap', 'Hardware Permissions'),
-    seg('Res', f.RESERVED, 'fld-res', 'Reserved'),
-    seg('FLG', f.FLAGS, 'fld-mode', 'Flags / Mode bit'),
-    seg('OTYPE', f.OTYPE, 'fld-ct', 'Object Type'),
-    seg('IE', f.IE, 'fld-ef', 'Internal Exponent (0 => E=0, 1 => internal E)'),
+    seg('uperms', 'UPERMS', 'U', f.UPERMS, 'fld-sdp', 'User Permissions'),
+    seg('hwperms', 'HWPERMS', 'HW', f.HWPERMS, 'fld-ap', 'Hardware Permissions'),
+    seg('res', 'Res', 'R', f.RESERVED, 'fld-res', 'Reserved'),
+    seg('flags', 'FLG', 'F', f.FLAGS, 'fld-mode', 'Flags / Mode bit'),
+    seg('otype', 'OTYPE', 'OT', f.OTYPE, 'fld-ct', 'Object Type'),
+    seg('ef', 'IE', 'IE', f.IE, 'fld-ef', 'Internal Exponent (0 => E=0, 1 => internal E)'),
   ];
   if (ef === 1) {
     return [...base,
-      seg('T[11:0]', f.EXP_ZERO_TOP, 'fld-t', 'Top mantissa [11:0]'),
-      seg('B[13:0]', f.EXP_ZERO_BOTTOM, 'fld-b', 'Base mantissa [13:0]'),
+      seg('top', 'T[11:0]', 'T', f.EXP_ZERO_TOP, 'fld-t', 'Top mantissa [11:0]'),
+      seg('bottom', 'B[13:0]', 'B', f.EXP_ZERO_BOTTOM, 'fld-b', 'Base mantissa [13:0]'),
     ];
   }
   return [...base,
-    seg('T[11:3]', f.EXP_NONZERO_TOP, 'fld-t', 'Top mantissa [11:3]'),
-    seg('TE', f.TE, 'fld-exp', 'Exponent high bits'),
-    seg('B[13:3]', f.EXP_NONZERO_BOTTOM, 'fld-b', 'Base mantissa [13:3]'),
-    seg('BE', f.BE, 'fld-exp', 'Exponent low bits'),
+    seg('top', 'T[11:3]', 'T', f.EXP_NONZERO_TOP, 'fld-t', 'Top mantissa [11:3]'),
+    seg('te', 'TE', 'TE', f.TE, 'fld-exp', 'Exponent high bits'),
+    seg('bottom', 'B[13:3]', 'B', f.EXP_NONZERO_BOTTOM, 'fld-b', 'Base mantissa [13:3]'),
+    seg('be', 'BE', 'BE', f.BE, 'fld-exp', 'Exponent low bits'),
   ];
+}
+
+export function getHexFieldMap(fmtId, ef, lvbits = 1) {
+  const fmt = FORMATS[fmtId];
+  const fields = getBitFields(fmtId, ef, lvbits);
+  const map = [];
+  for (let i = 0; i < fmt.hexDigits; i++) {
+    const nibHi = fmt.xlen - 1 - i * 4;
+    const nibLo = nibHi - 3;
+    const counts = new Map();
+    const fieldIds = [];
+    for (const f of fields) {
+      const ovHi = Math.min(f.hi, nibHi);
+      const ovLo = Math.max(f.lo, nibLo);
+      if (ovHi < ovLo) continue;
+      if (!fieldIds.includes(f.id)) fieldIds.push(f.id);
+      const w = ovHi - ovLo + 1;
+      const cur = counts.get(f.cls) || 0;
+      counts.set(f.cls, cur + w);
+    }
+    let bestCls = 'fld-res';
+    let bestCount = -1;
+    for (const [cls, count] of counts.entries()) {
+      if (count > bestCount || (count === bestCount && bestCls === 'fld-res' && cls !== 'fld-res')) {
+        bestCls = cls;
+        bestCount = count;
+      }
+    }
+    map.push({ cls: bestCls, fieldIds });
+  }
+  return map;
 }

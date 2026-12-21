@@ -1,5 +1,11 @@
 import assert from 'node:assert/strict';
-import { RVY_PERM_BITS } from '../src/formats.js';
+import {
+  decodeStateHash,
+  encodeStateHash,
+  formatCapText,
+  parseCapHexInput,
+} from '../src/format.js';
+import { FORMATS, RVY_PERM_BITS } from '../src/formats.js';
 import { buildPreset, simulateInstruction } from '../src/sim.js';
 import {
   computeBoundsEncoding,
@@ -68,6 +74,35 @@ for (const fmtId of ['rv64y', 'rv32y', 'cc128', 'cc128m']) {
   assert.equal(dec.meta.flags, 0x42, 'Morello TBI flags preserved in addr[63:56]');
   assert.equal(dec.bounds.malformed, false);
   assert.equal(isRepresentable('cc128m', dec.metaRaw, dec.addr, dec.addr + 0x100n), true);
+}
+
+// 5. Unified hex parsing, textual cap formatting, and URL hash round-trip
+{
+  const parsedSep = parseCapHexInput('0xf00da80009018402_0000000080001120', FORMATS.rv64y);
+  assert.deepEqual(parsedSep, { hi: 0xf00da80009018402n, lo: 0x0000000080001120n });
+  const parsedContig = parseCapHexInput('f00da800090184020000000080001120', FORMATS.rv64y);
+  assert.deepEqual(parsedContig, { hi: 0xf00da80009018402n, lo: 0x0000000080001120n });
+  const parsed32 = parseCapHexInput('0xd1000000 0x80000000', FORMATS.rv32y);
+  assert.deepEqual(parsed32, { hi: 0xd1000000n, lo: 0x80000000n });
+  assert.equal(parseCapHexInput('not-hex', FORMATS.rv64y), null);
+  assert.equal(parseCapHexInput('', FORMATS.rv64y), null);
+
+  const sentry = buildPreset('rv64y', 'sentry', 1);
+  const sentryCap = decodeCapability('rv64y', sentry.metaRaw, sentry.addr, sentry.tag, { lvbits: 1 });
+  const txt = formatCapText(sentryCap, 1);
+  assert.ok(txt.startsWith('0x80001040 ['), txt);
+  assert.ok(txt.includes('(sentry)'), txt);
+
+  const hash = encodeStateHash({
+    fmtId: 'rv64y', metaRaw: sentry.metaRaw, addr: sentry.addr, tag: true, lvbits: 0, cc128MemXor: true,
+  });
+  const dec = decodeStateHash('#' + hash, ['rv64y', 'rv32y', 'cc128', 'cc128m']);
+  assert.equal(dec.fmtId, 'rv64y');
+  assert.equal(dec.metaRaw, sentry.metaRaw);
+  assert.equal(dec.addr, sentry.addr);
+  assert.equal(dec.tag, true);
+  assert.equal(dec.lvbits, 0);
+  assert.equal(decodeStateHash('#fmt=invalid&hi=0&lo=0', ['rv64y']), null);
 }
 
 console.log('ALL TESTS PASSED (RV64Y, RV32Y, CC128, MORELLO)');

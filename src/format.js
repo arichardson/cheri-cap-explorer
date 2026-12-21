@@ -74,3 +74,129 @@ export function permSummaryString(cap, lvbits = 1) {
   const active = keys.filter(k => p[k]);
   return active.length ? active.join(' ') : 'NONE';
 }
+
+export function parseCapHexInput(str, fmt) {
+  const s = (str || '').trim();
+  if (!s) return null;
+  const parts = s.split(/[\s_:-]+/).filter(Boolean);
+  const hexTok = /^(?:0[xX])?[0-9a-fA-F]+$/;
+  if (parts.length === 2) {
+    if (!hexTok.test(parts[0]) || !hexTok.test(parts[1])) return null;
+    const hiStr = parts[0].replace(/^0[xX]/, '');
+    const loStr = parts[1].replace(/^0[xX]/, '');
+    return {
+      hi: BigInt('0x' + hiStr) & fmt.metaMask,
+      lo: BigInt('0x' + loStr) & fmt.addrMask,
+    };
+  }
+  if (parts.length === 1 && hexTok.test(parts[0])) {
+    const clean = parts[0].replace(/^0[xX]/, '');
+    const totalDigits = fmt.hexDigits * 2;
+    if (clean.length > totalDigits) return null;
+    const padded = clean.padStart(totalDigits, '0');
+    const hiStr = padded.slice(0, fmt.hexDigits);
+    const loStr = padded.slice(fmt.hexDigits);
+    return {
+      hi: BigInt('0x' + hiStr) & fmt.metaMask,
+      lo: BigInt('0x' + loStr) & fmt.addrMask,
+    };
+  }
+  return null;
+}
+
+export function formatCapText(cap, lvbits = 1) {
+  const p = cap.meta.perms;
+  let permStr;
+  if (cap.fmtId === 'rv64y' || cap.fmtId === 'rv32y') {
+    const chars = [];
+    if (p.R) chars.push('r');
+    if (p.W) chars.push('w');
+    if (p.X) chars.push('x');
+    if (p.C) chars.push('C');
+    if (p.LM) chars.push('M');
+    if (lvbits && p.LG) chars.push('G');
+    if (lvbits && p.SL) chars.push('L');
+    if (p.ASR) chars.push('S');
+    permStr = chars.length ? chars.join('') : '-';
+  } else if (cap.fmtId === 'cc128m') {
+    const chars = [];
+    if (p.R) chars.push('r');
+    if (p.W) chars.push('w');
+    if (p.X) chars.push('x');
+    if (p.LC) chars.push('R');
+    if (p.SC) chars.push('W');
+    if (p.SL) chars.push('L');
+    if (p.ML) chars.push('M');
+    if (p.G) chars.push('g');
+    if (p.Sys) chars.push('S');
+    permStr = chars.length ? chars.join('') : '-';
+  } else {
+    const chars = [];
+    if (p.R) chars.push('r');
+    if (p.W) chars.push('w');
+    if (p.X) chars.push('x');
+    if (p.LC) chars.push('R');
+    if (p.SC) chars.push('W');
+    if (p.SL) chars.push('L');
+    if (p.G) chars.push('G');
+    if (p.ASR) chars.push('S');
+    permStr = chars.length ? chars.join('') : '-';
+  }
+
+  const boundsStr = cap.bounds.malformed
+    ? 'malformed'
+    : `${fmtHex(cap.bounds.base, 0)}-${fmtHex(cap.bounds.top, 0)}`;
+  const flags = [];
+  if (!cap.tag) flags.push('invalid');
+  if (cap.meta.sealed) {
+    if (cap.meta.otypeName.toLowerCase().includes('sentry')) flags.push('sentry');
+    else flags.push(`sealed:0x${(cap.meta.otype ?? cap.meta.ct ?? 0).toString(16)}`);
+  }
+  if ((cap.fmtId === 'rv64y' || cap.fmtId === 'rv32y') && cap.meta.mode === 1) flags.push('int');
+  if (cap.fmtId === 'cc128m' && cap.meta.mode === 1) flags.push('exec');
+  if (cap.meta.permsValid === false) flags.push('illegal-perms');
+
+  const suffix = flags.length ? ` (${flags.join(',')})` : '';
+  return `${fmtHex(cap.addr, 0)} [${permStr},${boundsStr}]${suffix}`;
+}
+
+export function encodeStateHash(state) {
+  const params = new URLSearchParams();
+  params.set('fmt', state.fmtId);
+  params.set('hi', state.metaRaw.toString(16));
+  params.set('lo', state.addr.toString(16));
+  params.set('tag', state.tag ? '1' : '0');
+  if (state.fmtId === 'rv64y' || state.fmtId === 'rv32y') {
+    params.set('lv', state.lvbits ? '1' : '0');
+  }
+  if (state.fmtId === 'cc128') {
+    params.set('xor', state.cc128MemXor ? '1' : '0');
+  }
+  return params.toString();
+}
+
+export function decodeStateHash(hashStr, validFmtIds) {
+  const raw = (hashStr || '').replace(/^#/, '').trim();
+  if (!raw) return null;
+  const params = new URLSearchParams(raw);
+  const fmtId = params.get('fmt');
+  const hiStr = params.get('hi');
+  const loStr = params.get('lo');
+  if (!fmtId || !validFmtIds.includes(fmtId) || hiStr === null || loStr === null) return null;
+  const hexRe = /^(?:0[xX])?[0-9a-fA-F]+$/;
+  if (!hexRe.test(hiStr) || !hexRe.test(loStr)) return null;
+  let hi, lo;
+  try {
+    hi = BigInt('0x' + hiStr.replace(/^0[xX]/, ''));
+    lo = BigInt('0x' + loStr.replace(/^0[xX]/, ''));
+  } catch {
+    return null;
+  }
+  const tagParam = params.get('tag');
+  const tag = tagParam === null ? true : tagParam === '1';
+  const lvParam = params.get('lv');
+  const lvbits = lvParam === '0' ? 0 : 1;
+  const xorParam = params.get('xor');
+  const cc128MemXor = xorParam === '0' ? false : true;
+  return { fmtId, metaRaw: hi, addr: lo, tag, lvbits, cc128MemXor };
+}
