@@ -100,6 +100,15 @@ export function renderBitRibbon(cap, state, onChange) {
   const container = document.getElementById('bit-ribbon');
   const rows = fmt.xlen === 64 ? [[63, 32], [31, 0]] : [[31, 0]];
 
+  if (state.selectedFieldId && !fields.some(f => f.id === state.selectedFieldId && f.hi > f.lo)) {
+    state.selectedFieldId = null;
+  }
+
+  const prevFocus = document.activeElement;
+  const restoreBit = prevFocus?.classList?.contains('bit-btn') ? prevFocus.dataset.bit : null;
+  const restoreFld = prevFocus?.classList?.contains('fld-hdr') ? prevFocus.dataset.fieldId : null;
+  const restoreSeg = prevFocus?.classList?.contains('fld-hdr') ? prevFocus.dataset.segHi : null;
+
   let html = '<div class="bit-rows">';
   for (const [rowHi, rowLo] of rows) {
     html += '<div class="bit-row">';
@@ -108,44 +117,208 @@ export function renderBitRibbon(cap, state, onChange) {
       const segLo = Math.max(f.lo, rowLo);
       if (segHi < segLo) continue;
       const segWidth = segHi - segLo + 1;
+      const fieldWidth = f.hi - f.lo + 1;
       const val = getBits(cap.metaRaw, f.hi, f.lo);
-      html += '<div class="bit-grp">';
+      const valHex = `0x${val.toString(16)}`;
+      const isSingleField = fieldWidth === 1;
+      const isSelected = state.selectedFieldId === f.id;
+      const labelTxt = segWidth === 1 ? (f.shortName || f.name) : f.name;
+      const idxHtml = segWidth === 1
+        ? `<div class="fld-idx single"><span>${segHi}</span></div>`
+        : `<div class="fld-idx"><span>${segHi}</span><span>${segLo}</span></div>`;
+
+      const hdrAria = isSingleField
+        ? `aria-label="Flip bit ${f.hi} ${escapeHtml(f.name)}, value ${val}"`
+        : `aria-expanded="${isSelected ? 'true' : 'false'}" aria-controls="field-editor" aria-label="Edit ${escapeHtml(f.name)} bits ${f.hi} to ${f.lo}, value ${valHex}"`;
+
+      let hdrContent;
       if (segWidth >= 3) {
-        html += `<div class="bit-grp-hdr">
-          <span>${segHi}</span>
-          <span class="bit-grp-name">${escapeHtml(f.name)}</span>
-          <span>${segLo}</span>
-        </div>`;
+        hdrContent = `<span class="fld-name">${escapeHtml(labelTxt)}</span><span class="fld-val">${valHex}</span>`;
+      } else if (segWidth === 2) {
+        hdrContent = `<span class="fld-name">${escapeHtml(labelTxt)}</span><span class="fld-val-mobile">${valHex}</span>`;
       } else {
-        html += `<div class="bit-grp-hdr narrow" title="bits [${segHi}:${segLo}]"><span class="bit-grp-name">${escapeHtml(f.name)}</span></div>`;
+        hdrContent = `<span class="fld-name">${escapeHtml(labelTxt)}</span><span class="fld-val-mobile">${val.toString(16)}</span>`;
       }
-      html += '<div class="bit-cells">';
+
+      let bitsHtml = '';
       for (let bit = segHi; bit >= segLo; bit--) {
         const bitVal = Number((cap.metaRaw >> BigInt(bit)) & 1n);
-        html += `<button type="button" class="bit-cell ${f.cls} ${bitVal ? 'bit-1' : 'bit-0'}"
-          data-bit="${bit}" data-fname="${escapeHtml(f.name)}" data-fdesc="${escapeHtml(f.desc)}" data-fval="0x${val.toString(16)}" data-frange="[${f.hi}:${f.lo}]"
-          aria-label="Bit ${bit} of ${escapeHtml(f.name)}, value ${bitVal}">${bitVal}</button>`;
+        bitsHtml += `<button type="button" class="bit-btn ${bitVal ? 'bit-1' : 'bit-0'}" data-bit="${bit}" data-field-id="${f.id}" data-fname="${escapeHtml(f.name)}" data-fdesc="${escapeHtml(f.desc)}" data-fval="${valHex}" data-frange="[${f.hi}:${f.lo}]" aria-pressed="${bitVal ? 'true' : 'false'}" aria-label="Bit ${bit} of ${escapeHtml(f.name)}, value ${bitVal}">${bitVal}</button>`;
       }
-      html += '</div></div>';
+
+      html += `
+        <div class="fld-box ${f.cls}" data-field-id="${f.id}" data-width="${segWidth}" data-targets="${f.targets.join(' ')}" data-fname="${escapeHtml(f.name)}" data-fdesc="${escapeHtml(f.desc)}" data-fval="${valHex}" data-frange="[${f.hi}:${f.lo}]" style="flex: ${segWidth} 1 ${segWidth * 20}px">
+          ${idxHtml}
+          <div class="fld-frame">
+            <button type="button" class="fld-hdr ${segWidth <= 2 ? 'narrow' : ''} ${isSelected ? 'is-selected' : ''}" data-field-id="${f.id}" data-seg-hi="${segHi}" data-single="${isSingleField ? '1' : '0'}" data-bit="${f.lo}" ${hdrAria}>
+              ${hdrContent}
+            </button>
+            <div class="fld-bits">${bitsHtml}</div>
+          </div>
+        </div>`;
     }
     html += '</div>';
   }
   html += '</div>';
   container.innerHTML = html;
 
-  const showBitInfo = (btn) => {
-    document.getElementById('bit-hover-info').textContent =
-      `bit ${btn.dataset.bit} · ${btn.dataset.fname}${btn.dataset.frange} = ${btn.dataset.fval} — ${btn.dataset.fdesc}`;
-  };
-  container.querySelectorAll('.bit-cell').forEach(btn => {
+  container.querySelectorAll('.fld-hdr').forEach(btn => {
     btn.addEventListener('click', () => {
-      const bit = BigInt(btn.dataset.bit);
-      state.metaRaw ^= (1n << bit);
+      if (btn.dataset.single === '1') {
+        state.metaRaw ^= (1n << BigInt(btn.dataset.bit));
+        onChange();
+        return;
+      }
+      const fid = btn.dataset.fieldId;
+      state.selectedFieldId = state.selectedFieldId === fid ? null : fid;
+      renderFieldEditor(cap, state, onChange);
+      container.querySelectorAll('.fld-hdr').forEach(h => {
+        if (h.dataset.single === '1') return;
+        const sel = h.dataset.fieldId === state.selectedFieldId;
+        h.classList.toggle('is-selected', sel);
+        h.setAttribute('aria-expanded', String(sel));
+      });
+      if (state.selectedFieldId) {
+        document.getElementById('fld-ed-hex')?.focus({ preventScroll: true });
+      }
+    });
+  });
+
+  container.querySelectorAll('.bit-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      state.metaRaw ^= (1n << BigInt(btn.dataset.bit));
       onChange();
     });
-    btn.addEventListener('mouseenter', () => showBitInfo(btn));
-    btn.addEventListener('focus', () => showBitInfo(btn));
   });
+
+  if (restoreBit !== null) {
+    container.querySelector(`.bit-btn[data-bit="${restoreBit}"]`)?.focus({ preventScroll: true });
+  } else if (restoreFld !== null) {
+    container.querySelector(`.fld-hdr[data-field-id="${restoreFld}"][data-seg-hi="${restoreSeg}"]`)?.focus({ preventScroll: true });
+  }
+
+  renderFieldEditor(cap, state, onChange);
+}
+
+export function renderFieldEditor(cap, state, onChange) {
+  const ed = document.getElementById('field-editor');
+  if (!ed) return;
+  if (!state.selectedFieldId) {
+    ed.classList.add('hidden');
+    ed.innerHTML = '';
+    return;
+  }
+  const fields = getBitFields(state.fmtId, cap.bounds.ef, state.lvbits);
+  const f = fields.find(x => x.id === state.selectedFieldId && x.hi > x.lo);
+  if (!f) {
+    state.selectedFieldId = null;
+    ed.classList.add('hidden');
+    ed.innerHTML = '';
+    return;
+  }
+
+  const prevFocus = document.activeElement;
+  const restoreEdBit = prevFocus?.closest?.('#field-editor') && prevFocus.dataset?.bit ? prevFocus.dataset.bit : null;
+  const restoreHex = prevFocus?.id === 'fld-ed-hex';
+
+  const width = f.hi - f.lo + 1;
+  const maxVal = (1n << BigInt(width)) - 1n;
+  const curVal = getBits(cap.metaRaw, f.hi, f.lo);
+
+  let bitsHtml = '';
+  for (let bit = f.hi; bit >= f.lo; bit--) {
+    const bitVal = Number((cap.metaRaw >> BigInt(bit)) & 1n);
+    bitsHtml += `
+      <div class="fld-ed-bit">
+        <button type="button" data-bit="${bit}" aria-pressed="${bitVal ? 'true' : 'false'}" aria-label="Bit ${bit} of ${escapeHtml(f.name)}, value ${bitVal}">${bitVal}</button>
+        <span>${bit}</span>
+      </div>`;
+  }
+
+  ed.classList.remove('hidden');
+  ed.innerHTML = `
+    <div class="fld-ed-hdr">
+      <div>
+        <span class="fld-ed-title">${escapeHtml(f.name)}[${f.hi}:${f.lo}] = 0x${curVal.toString(16)}</span>
+        <span class="fld-ed-desc"> · ${escapeHtml(f.desc)}</span>
+      </div>
+      <button type="button" id="fld-ed-close" class="btn btn-sm">Close</button>
+    </div>
+    <form id="fld-ed-form" class="fld-ed-form">
+      <button type="button" id="fld-ed-dec" class="btn fld-ed-step" aria-label="Decrement field value">−</button>
+      <label for="fld-ed-hex" class="visually-hidden">Field value in hex or decimal</label>
+      <input id="fld-ed-hex" type="text" value="0x${curVal.toString(16)}" spellcheck="false" autocomplete="off" />
+      <button type="button" id="fld-ed-inc" class="btn fld-ed-step" aria-label="Increment field value">+</button>
+    </form>
+    <div class="fld-ed-bits" role="group" aria-label="Individual bits for ${escapeHtml(f.name)}">${bitsHtml}</div>
+  `;
+
+  const closeEditor = () => {
+    const prevId = state.selectedFieldId;
+    state.selectedFieldId = null;
+    ed.classList.add('hidden');
+    ed.innerHTML = '';
+    document.querySelectorAll('#bit-ribbon .fld-hdr').forEach(h => {
+      if (h.dataset.single === '1') return;
+      h.classList.remove('is-selected');
+      h.setAttribute('aria-expanded', 'false');
+    });
+    document.querySelector(`#bit-ribbon .fld-hdr[data-field-id="${prevId}"]`)?.focus({ preventScroll: true });
+  };
+
+  document.getElementById('fld-ed-close').addEventListener('click', closeEditor);
+  ed.onkeydown = (e) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      closeEditor();
+    }
+  };
+
+  const applyFieldVal = (next) => {
+    const masked = next & maxVal;
+    state.metaRaw = setBits(state.metaRaw, f.hi, f.lo, masked);
+    onChange();
+  };
+
+  document.getElementById('fld-ed-dec').addEventListener('click', () => applyFieldVal(curVal - 1n));
+  document.getElementById('fld-ed-inc').addEventListener('click', () => applyFieldVal(curVal + 1n));
+
+  const hexEl = document.getElementById('fld-ed-hex');
+  const formEl = document.getElementById('fld-ed-form');
+  hexEl.addEventListener('input', () => {
+    const parsed = parseNumInput(hexEl.value);
+    hexEl.toggleAttribute('aria-invalid', parsed === null);
+    if (parsed === null) return;
+    applyFieldVal(parsed);
+  });
+  hexEl.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      if (e.isComposing || e.keyCode === 229) return;
+      formEl.requestSubmit();
+    }
+  });
+  formEl.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const parsed = parseNumInput(hexEl.value);
+    hexEl.toggleAttribute('aria-invalid', parsed === null);
+    if (parsed === null) return;
+    applyFieldVal(parsed);
+  });
+
+  ed.querySelectorAll('.fld-ed-bit button').forEach(btn => {
+    btn.addEventListener('click', () => {
+      state.metaRaw ^= (1n << BigInt(btn.dataset.bit));
+      onChange();
+    });
+  });
+
+  if (restoreEdBit !== null) {
+    ed.querySelector(`.fld-ed-bit button[data-bit="${restoreEdBit}"]`)?.focus({ preventScroll: true });
+  } else if (restoreHex) {
+    hexEl.focus({ preventScroll: true });
+  }
 }
 
 export function renderRepDiagram(cap, state, sliderAnchor) {
@@ -246,23 +419,31 @@ export function renderRepDiagram(cap, state, sliderAnchor) {
   `;
 }
 
+function rvyDepNote(key, perms) {
+  if (key === 'C' && !perms.R && !perms.W) return 'requires R or W';
+  if ((key === 'LM' || key === 'LG') && (!perms.C || !perms.R)) return 'requires C + R';
+  if (key === 'SL' && (!perms.C || !perms.W)) return 'requires C + W';
+  if (key === 'ASR' && !perms.X) return 'requires X';
+  return '';
+}
+
 export function renderInspector(cap, state, onChange) {
   const fmt = FORMATS[state.fmtId];
   const b = cap.bounds;
-  const row = (label, val, sub = '') =>
-    `<tr><th>${label}</th><td>${val}${sub ? `<span class="ledger-sub">${sub}</span>` : ''}</td></tr>`;
+  const row = (linkKey, label, val, sub = '') =>
+    `<tr data-link-key="${linkKey}"><th>${label}</th><td>${val}${sub ? `<span class="ledger-sub">${sub}</span>` : ''}</td></tr>`;
 
   document.getElementById('decoded-grid').innerHTML = [
-    row('Base (b)', fmtHex(b.base, fmt.hexDigits)),
-    row('Top (t)', fmtHex(b.top, fmt.hexDigits)),
-    row('Length (t − b)', fmtHex(b.length, 0), fmtBytes(b.length)),
-    row('Offset (a − b)', (b.offset < 0n ? '-' : '') + fmtHex(b.offset < 0n ? -b.offset : b.offset, 0), `${b.offset.toString()} B`),
-    row('Representable Min', fmtHex(b.repMin, fmt.hexDigits)),
-    row('Representable Max', fmtHex(b.repMax, fmt.hexDigits)),
+    row('base', 'Base (b)', fmtHex(b.base, fmt.hexDigits)),
+    row('top', 'Top (t)', fmtHex(b.top, fmt.hexDigits)),
+    row('length', 'Length (t − b)', fmtHex(b.length, 0), fmtBytes(b.length)),
+    row('offset', 'Offset (a − b)', (b.offset < 0n ? '-' : '') + fmtHex(b.offset < 0n ? -b.offset : b.offset, 0), `${b.offset.toString()} B`),
+    row('rep', 'Repr. min', fmtHex(b.repMin, fmt.hexDigits)),
+    row('rep', 'Repr. max', fmtHex(b.repMax, fmt.hexDigits)),
   ].join('');
 
-  const mini = (k, v) =>
-    `<div class="math-cell"><span class="math-k">${k}</span><div class="math-v">${v}</div></div>`;
+  const mini = (linkKey, k, v) =>
+    `<div class="math-cell" data-link-key="${linkKey}"><span class="math-k">${k}</span><div class="math-v">${v}</div></div>`;
 
   const f = fmt.fields;
   let modeCellHtml = '';
@@ -276,49 +457,49 @@ export function renderInspector(cap, state, onChange) {
     const warnToggle = !isInvalidMode && cap.meta.permsValid !== false && !nextValid;
     const cls = isInvalidMode ? 'is-invalid' : (warnToggle ? 'warn-toggle' : '');
     const tagHtml = isInvalidMode
-      ? '<span class="math-tag math-tag-err">INVALID (X=0)</span>'
+      ? '<span class="math-tag math-tag-err">invalid (X=0)</span>'
       : (warnToggle
         ? '<span class="math-tag math-tag-warn">⚠ invalid if P=1</span>'
         : '<span class="math-tag math-tag-hint">⇄</span>');
     const title = isInvalidMode
       ? 'P=1 with X=0 is an illegal RV64Y encoding. Click to reset to Cap Mode (P=0).'
       : (warnToggle
-        ? 'Warning: X=0, so toggling to Int Mode (P=1) will produce an illegal AP/P encoding.'
+        ? 'Warning: X=0, so toggling to Int Mode (P=1) produces an illegal AP/P encoding.'
         : 'Click to toggle Pointer Mode (P=0 Cap / P=1 Int)');
     modeCellHtml = `
-      <div class="math-cell math-cell-edit">
+      <div class="math-cell math-cell-edit" data-link-key="mode">
         <button type="button" id="math-mode-btn" class="math-btn ${cls}" title="${title}">
           <span class="math-k-row"><span class="math-k">Mode</span>${tagHtml}</span>
           <span class="math-v">${escapeHtml(cap.meta.modeName)}</span>
         </button>
       </div>`;
     typeCellHtml = `
-      <div class="math-cell math-cell-edit">
+      <div class="math-cell math-cell-edit" data-link-key="type">
         <button type="button" id="math-type-btn" class="math-btn" title="Click to toggle Sentry (CT=0 Unsealed / CT=1 Sentry)">
-          <span class="math-k-row"><span class="math-k">Type / Sealed</span><span class="math-tag math-tag-hint">⇄</span></span>
+          <span class="math-k-row"><span class="math-k">Type / sealed</span><span class="math-tag math-tag-hint">⇄</span></span>
           <span class="math-v">${escapeHtml(cap.meta.otypeName)}</span>
         </button>
       </div>`;
   } else if (state.fmtId === 'rv32y') {
     const canToggleMode = Boolean(cap.meta.perms.X);
     modeCellHtml = `
-      <div class="math-cell math-cell-edit">
+      <div class="math-cell math-cell-edit" data-link-key="mode">
         <button type="button" id="math-mode-btn" class="math-btn" ${canToggleMode ? '' : 'disabled'} title="${canToggleMode ? 'Click to toggle Pointer Mode (P=0 Cap / P=1 Int)' : 'Mode bit P only applies to executable (Q1) capabilities in RV32Y'}">
           <span class="math-k-row"><span class="math-k">Mode</span>${canToggleMode ? '<span class="math-tag math-tag-hint">⇄</span>' : ''}</span>
           <span class="math-v">${escapeHtml(cap.meta.modeName)}</span>
         </button>
       </div>`;
     typeCellHtml = `
-      <div class="math-cell math-cell-edit">
+      <div class="math-cell math-cell-edit" data-link-key="type">
         <button type="button" id="math-type-btn" class="math-btn" title="Click to toggle Sentry (CT=0 Unsealed / CT=1 Sentry)">
-          <span class="math-k-row"><span class="math-k">Type / Sealed</span><span class="math-tag math-tag-hint">⇄</span></span>
+          <span class="math-k-row"><span class="math-k">Type / sealed</span><span class="math-tag math-tag-hint">⇄</span></span>
           <span class="math-v">${escapeHtml(cap.meta.otypeName)}</span>
         </button>
       </div>`;
   } else if (state.fmtId === 'cc128m') {
     const ot = OTYPES.cc128m;
     modeCellHtml = `
-      <div class="math-cell math-cell-edit">
+      <div class="math-cell math-cell-edit" data-link-key="mode">
         <button type="button" id="math-mode-btn" class="math-btn" title="Click to toggle Morello Executive (1) / Restricted (0)">
           <span class="math-k-row"><span class="math-k">Mode</span><span class="math-tag math-tag-hint">⇄</span></span>
           <span class="math-v">${escapeHtml(cap.meta.modeName)}</span>
@@ -327,8 +508,8 @@ export function renderInspector(cap, state, onChange) {
     const known = [ot.UNSEALED, ot.SENTRY, ot.LOAD_PAIR_BRANCH, ot.LOAD_BRANCH];
     const customOt = !known.includes(cap.meta.otype) ? `<option value="${cap.meta.otype}" selected>Sealed (0x${cap.meta.otype.toString(16)})</option>` : '';
     typeCellHtml = `
-      <div class="math-cell">
-        <label for="math-type-sel" class="math-k">Type / Sealed</label>
+      <div class="math-cell" data-link-key="type">
+        <label for="math-type-sel" class="math-k">Type / sealed</label>
         <select id="math-type-sel" class="math-select">
           <option value="${ot.UNSEALED}" ${cap.meta.otype === ot.UNSEALED ? 'selected' : ''}>0: Unsealed</option>
           <option value="${ot.SENTRY}" ${cap.meta.otype === ot.SENTRY ? 'selected' : ''}>1: RB (Sentry)</option>
@@ -340,7 +521,7 @@ export function renderInspector(cap, state, onChange) {
   } else {
     const ot = OTYPES.cc128;
     modeCellHtml = `
-      <div class="math-cell math-cell-edit">
+      <div class="math-cell math-cell-edit" data-link-key="mode">
         <button type="button" id="math-mode-btn" class="math-btn" title="Click to toggle CC128 Flags / Mode bit">
           <span class="math-k-row"><span class="math-k">Mode</span><span class="math-tag math-tag-hint">⇄</span></span>
           <span class="math-v">${escapeHtml(cap.meta.modeName)}</span>
@@ -349,8 +530,8 @@ export function renderInspector(cap, state, onChange) {
     const known = [ot.UNSEALED, ot.SENTRY, ot.INDIRECT_PAIR, ot.INDIRECT_SENTRY];
     const customCc128 = !known.includes(cap.meta.otype) ? `<option value="${cap.meta.otype}" selected>${escapeHtml(cap.meta.otypeName)}</option>` : '';
     typeCellHtml = `
-      <div class="math-cell">
-        <label for="math-type-sel" class="math-k">Type / Sealed</label>
+      <div class="math-cell" data-link-key="type">
+        <label for="math-type-sel" class="math-k">Type / sealed</label>
         <select id="math-type-sel" class="math-select">
           <option value="${ot.UNSEALED}" ${cap.meta.otype === ot.UNSEALED ? 'selected' : ''}>Unsealed (-1)</option>
           <option value="${ot.SENTRY}" ${cap.meta.otype === ot.SENTRY ? 'selected' : ''}>Sentry (-2)</option>
@@ -362,12 +543,12 @@ export function renderInspector(cap, state, onChange) {
   }
 
   document.getElementById('math-grid').innerHTML = [
-    mini('Exponent E', `${b.E} (EF=${b.ef})`),
-    mini(`B / T (MW=${fmt.mw})`, `0x${b.B.toString(16)} / 0x${b.T.toString(16)}`),
-    mini('A / R', `0x${b.A.toString(16)} / 0x${b.R.toString(16)}`),
-    mini('c_b / c_t', `${b.cb >= 0 ? '+' : ''}${b.cb} / ${b.ct >= 0 ? '+' : ''}${b.ct}`),
-    mini('LCout / LMSB', `${b.lCout} / ${b.lMsb}`),
-    mini('Granularity', `2^${b.alignBits} (${fmtBytes(b.granularity)})`),
+    mini('exp', 'Exponent E', `${b.E} (EF=${b.ef})`),
+    mini('gran', 'Granularity', `2^${b.alignBits} (${fmtBytes(b.granularity)})`),
+    mini('bt', `B / T (MW=${fmt.mw})`, `0x${b.B.toString(16)} / 0x${b.T.toString(16)}`),
+    mini('rep', 'A / R', `0x${b.A.toString(16)} / 0x${b.R.toString(16)}`),
+    mini('bt', 'c_b / c_t', `${b.cb >= 0 ? '+' : ''}${b.cb} / ${b.ct >= 0 ? '+' : ''}${b.ct}`),
+    mini('exp', 'LCout / LMSB', `${b.lCout} / ${b.lMsb}`),
     modeCellHtml,
     typeCellHtml,
   ].join('');
@@ -389,107 +570,155 @@ export function renderInspector(cap, state, onChange) {
   });
 
   const permsEl = document.getElementById('perms-panel');
-  if (state.fmtId === 'rv64y') {
-    const lv = state.lvbits ? 1 : 0;
-    document.getElementById('perm-encoding-badge').textContent = `AP=0x${cap.meta.ap.toString(16).padStart(2, '0')} P=${cap.meta.mode} ${lv ? `G=${cap.meta.gl} ` : ''}SDP=0x${cap.meta.sdp.toString(16)}`;
-    permsEl.innerHTML = `
-      ${cap.meta.permsValid === false ? '<div class="alert-box">Illegal AP/P encoding — architectural permissions decode to NONE. Toggle any permission below to legalize via <span class="mono">cc128r_legalize_permissions</span>.</div>' : ''}
-      <div class="perm-grid-2">
-        ${RV64Y_PERMS.map(p => {
-          const disabled = !lv && p.requiresLevels;
-          const on = Boolean(cap.meta.perms[p.key]);
-          return `
-          <label class="perm-switch ${on ? 'on' : ''} ${disabled ? 'disabled' : ''}">
-            <input type="checkbox" class="rv64-perm-cb" data-key="${p.key}" ${on ? 'checked' : ''} ${disabled ? 'disabled' : ''}/>
-            <span style="min-width:0">
-              <span class="perm-name">${p.name}</span>
-              <span class="perm-desc">${disabled ? 'Reserved 0 (needs Zylevels1)' : p.desc}</span>
-            </span>
-          </label>`;
-        }).join('')}
-      </div>
-      <div class="perm-extras">
-        <label class="${lv ? '' : 'muted'}" style="${lv ? '' : 'opacity:0.45; cursor:not-allowed'}"><input id="rv64-gl-cb" type="checkbox" ${cap.meta.gl ? 'checked' : ''} ${lv ? '' : 'disabled'}/> Global (G)</label>
-      </div>`;
-    permsEl.querySelectorAll('.rv64-perm-cb').forEach(cb => cb.addEventListener('change', () => {
-      const k = cb.dataset.key;
-      let req = cap.meta.hwperms | (lv && cap.meta.gl ? RVY_PERM_BITS.G : 0);
-      if (cb.checked) {
-        req |= RVY_PERM_BITS[k];
-        if (k === 'C' && !(req & (RVY_PERM_BITS.R | RVY_PERM_BITS.W))) req |= RVY_PERM_BITS.R;
-        if (k === 'LM' || k === 'LG') req |= RVY_PERM_BITS.C | RVY_PERM_BITS.R;
-        if (k === 'SL') req |= RVY_PERM_BITS.C | RVY_PERM_BITS.W;
-        if (k === 'ASR') req |= RVY_PERM_BITS.X;
-      } else {
-        req &= ~RVY_PERM_BITS[k];
-      }
-      state.metaRaw = setRvyPerms('rv64y', state.metaRaw, state.addr, state.tag, lv, req);
-      onChange();
-    }));
-    document.getElementById('rv64-gl-cb').addEventListener('change', e => {
-      state.metaRaw = setBits(state.metaRaw, f.LEVEL.hi, f.LEVEL.lo, e.target.checked ? 1n : 0n);
-      onChange();
+  const prevFocusEl = document.activeElement;
+  const prevFocusKey = (prevFocusEl && permsEl.contains(prevFocusEl) && prevFocusEl.dataset?.permKey)
+    ? prevFocusEl.dataset.permKey
+    : null;
+  const bindPermHint = (defaultText) => {
+    const hintEl = document.getElementById('perm-hint');
+    if (!hintEl) return;
+    hintEl.textContent = defaultText;
+    permsEl.querySelectorAll('.perm-chip').forEach(btn => {
+      const show = () => {
+        if (btn.dataset.desc) hintEl.textContent = btn.dataset.desc;
+      };
+      const reset = () => { hintEl.textContent = defaultText; };
+      btn.addEventListener('mouseenter', show);
+      btn.addEventListener('focus', show);
+      btn.addEventListener('mouseleave', reset);
+      btn.addEventListener('blur', reset);
     });
-  } else if (state.fmtId === 'rv32y') {
+  };
+
+  if (state.fmtId === 'rv64y' || state.fmtId === 'rv32y') {
+    const is64 = state.fmtId === 'rv64y';
     const lv = state.lvbits ? 1 : 0;
-    const d = cap.meta.apDecoded;
-    const rv32Keys = lv ? ['R', 'W', 'C', 'LM', 'LG', 'SL', 'X', 'ASR'] : ['R', 'W', 'C', 'LM', 'X', 'ASR'];
-    const legalCodes = RV32Y_AP_TABLE[lv].filter(e => e.valid).map(e => e.raw);
-    document.getElementById('perm-encoding-badge').textContent = `AP=0x${cap.meta.apm.toString(16).padStart(2, '0')} (Q${d.quadrant}.${d.field}) ${lv ? `G=${cap.meta.gl}` : 'lvbits=0'}`;
-    permsEl.innerHTML = `
-      <div class="diff-box">
-        <div class="row-between">
-          <strong style="${d.reserved ? 'color:var(--err)' : ''}">${escapeHtml(d.label)}</strong>
-          <span class="mono muted">Q${d.quadrant} / 0b${d.raw.toString(2).padStart(5, '0')}</span>
-        </div>
-        <div class="perm-badge-row">
-          ${rv32Keys.map(k => `<span class="perm-pill ${cap.meta.perms[k] ? 'on' : ''}">${k}</span>`).join('')}
-        </div>
-        <div style="margin-top:4px">
-          <label for="rv32-apm-sel" class="field-label">Legal RV32Y Compressed AP Encoding${lv ? '' : ' (lvbits=0)'}</label>
-          <select id="rv32-apm-sel">
-            ${d.reserved ? `<option value="${cap.meta.apm}" selected disabled>0x${cap.meta.apm.toString(16).padStart(2, '0')} — ${escapeHtml(d.label)}</option>` : ''}
+    const permOrder = lv ? ['R', 'W', 'X', 'C', 'LM', 'ASR', 'LG', 'SL'] : ['R', 'W', 'X', 'C', 'LM', 'ASR'];
+    const permMeta = Object.fromEntries(RV64Y_PERMS.map(p => [p.key, p]));
+    const d32 = is64 ? null : cap.meta.apDecoded;
+
+    document.getElementById('perm-encoding-badge').textContent = is64
+      ? `AP=0x${cap.meta.ap.toString(16).padStart(2, '0')} P=${cap.meta.mode}${lv ? ` G=${cap.meta.gl}` : ''} SDP=0x${cap.meta.sdp.toString(16)}`
+      : `AP=0x${cap.meta.apm.toString(16).padStart(2, '0')} (Q${d32.quadrant}.${d32.field})${lv ? ` G=${cap.meta.gl}` : ''} SDP=0x${cap.meta.sdp.toString(16)}`;
+
+    const chips = permOrder.map(k => {
+      const on = Boolean(cap.meta.perms[k]);
+      const dep = !on ? rvyDepNote(k, cap.meta.perms) : '';
+      const info = permMeta[k];
+      const descTxt = `${k} — ${info.desc}`;
+      return `<button type="button" class="perm-chip ${dep ? 'perm-dep-unmet' : ''}" data-perm-key="${k}" aria-pressed="${on ? 'true' : 'false'}" data-desc="${escapeHtml(descTxt)}" title="${escapeHtml(descTxt)}">${k}</button>`;
+    }).join('');
+
+    const glChip = lv
+      ? `<span class="perm-sep" aria-hidden="true"></span><button type="button" id="rvy-gl-chip" class="perm-chip" data-perm-key="G" aria-pressed="${cap.meta.gl ? 'true' : 'false'}" data-desc="G — Global flag (Zylevels1)" title="Global flag (Zylevels1)">G</button>`
+      : '';
+
+    const sdpMax = is64 ? '0xf' : '0x3';
+    const sdpInput = `
+      <label class="perm-inline-field" for="rvy-sdp-input">
+        <span>SDP</span>
+        <input id="rvy-sdp-input" type="text" value="0x${cap.meta.sdp.toString(16)}" title="Software-defined permissions (0x0–${sdpMax})" spellcheck="false" autocomplete="off" />
+      </label>`;
+
+    let auxHtml = '';
+    if (!is64) {
+      const legalCodes = RV32Y_AP_TABLE[lv].filter(e => e.valid).map(e => e.raw);
+      auxHtml = `
+        <div class="perm-aux-row">
+          <label for="rv32-apm-sel" class="visually-hidden">Legal RV32Y compressed AP encoding</label>
+          <select id="rv32-apm-sel" title="Legal RV32Y compressed AP encoding">
+            ${d32.reserved ? `<option value="${cap.meta.apm}" selected disabled>0x${cap.meta.apm.toString(16).padStart(2, '0')} — ${escapeHtml(d32.label)}</option>` : ''}
             ${legalCodes.map(code => {
               const info = decodeRv32yApM(code, lv);
               return `<option value="${code}" ${code === cap.meta.apm ? 'selected' : ''}>0x${code.toString(16).padStart(2, '0')} (Q${info.quadrant}.${info.field}) — ${escapeHtml(info.label)}</option>`;
             }).join('')}
           </select>
-        </div>
-        <div class="perm-extras" style="padding-top:4px">
-          <label class="${lv ? '' : 'muted'}" style="${lv ? '' : 'opacity:0.45; cursor:not-allowed'}"><input id="rv32-gl-cb" type="checkbox" ${cap.meta.gl ? 'checked' : ''} ${lv ? '' : 'disabled'}/> Global (G)</label>
-        </div>
-      </div>`;
-    document.getElementById('rv32-apm-sel').addEventListener('change', e => {
-      state.metaRaw = setBits(state.metaRaw, f.AP_M.hi, f.AP_M.lo, BigInt(e.target.value));
+        </div>`;
+    }
+
+    const alertHtml = cap.meta.permsValid === false
+      ? `<div class="alert-box">Illegal AP/P encoding — architectural permissions decode to NONE. Toggle any permission to legalize via <span class="mono">${is64 ? 'cc128r' : 'cc64r'}_legalize_permissions</span>.</div>`
+      : '';
+
+    permsEl.innerHTML = `${alertHtml}<div class="perm-chip-row">${chips}${glChip}${sdpInput}</div>${auxHtml}<div id="perm-hint" class="perm-hint"></div>`;
+
+    const defaultHint = lv
+      ? 'Deps: C needs R/W · LM, LG need C+R · SL needs C+W · ASR needs X'
+      : 'lvbits=0: LG, SL, G reserved · C needs R/W · LM needs C+R · ASR needs X';
+    bindPermHint(defaultHint);
+
+    permsEl.querySelectorAll('.perm-chip[data-perm-key]').forEach(btn => {
+      if (btn.id === 'rvy-gl-chip') return;
+      btn.addEventListener('click', () => {
+        const k = btn.dataset.permKey;
+        const on = Boolean(cap.meta.perms[k]);
+        let req = cap.meta.hwperms | (lv && cap.meta.gl ? RVY_PERM_BITS.G : 0);
+        if (!on) {
+          req |= RVY_PERM_BITS[k];
+          if (k === 'C' && !(req & (RVY_PERM_BITS.R | RVY_PERM_BITS.W))) req |= RVY_PERM_BITS.R;
+          if (k === 'LM' || k === 'LG') req |= RVY_PERM_BITS.C | RVY_PERM_BITS.R;
+          if (k === 'SL') req |= RVY_PERM_BITS.C | RVY_PERM_BITS.W;
+          if (k === 'ASR') req |= RVY_PERM_BITS.X;
+        } else {
+          req &= ~RVY_PERM_BITS[k];
+        }
+        state.metaRaw = setRvyPerms(state.fmtId, state.metaRaw, state.addr, state.tag, lv, req);
+        onChange();
+      });
+    });
+
+    document.getElementById('rvy-gl-chip')?.addEventListener('click', () => {
+      state.metaRaw = setBits(state.metaRaw, f.LEVEL.hi, f.LEVEL.lo, cap.meta.gl ? 0n : 1n);
       onChange();
     });
-    document.getElementById('rv32-gl-cb').addEventListener('change', e => {
-      state.metaRaw = setBits(state.metaRaw, f.LEVEL.hi, f.LEVEL.lo, e.target.checked ? 1n : 0n);
+
+    document.getElementById('rvy-sdp-input')?.addEventListener('change', e => {
+      const parsed = parseNumInput(e.target.value);
+      e.target.toggleAttribute('aria-invalid', parsed === null);
+      if (parsed === null) return;
+      const mask = is64 ? 0xfn : 0x3n;
+      state.metaRaw = setBits(state.metaRaw, f.SDP.hi, f.SDP.lo, parsed & mask);
+      onChange();
+    });
+
+    document.getElementById('rv32-apm-sel')?.addEventListener('change', e => {
+      state.metaRaw = setBits(state.metaRaw, f.AP_M.hi, f.AP_M.lo, BigInt(e.target.value));
       onChange();
     });
   } else if (state.fmtId === 'cc128m') {
     document.getElementById('perm-encoding-badge').textContent = `PERMS=0x${cap.meta.permsMask.toString(16).padStart(5, '0')} OT=0x${cap.meta.otype.toString(16)} TBI=0x${cap.meta.flags.toString(16).padStart(2, '0')}`;
+    const chipHtml = (p) => {
+      const on = Boolean(cap.meta.perms[p.key]);
+      return `<button type="button" class="perm-chip" data-perm-key="${p.key}" data-bit="${p.bit}" aria-pressed="${on ? 'true' : 'false'}" data-desc="${escapeHtml(`${p.key} — ${p.name} (bit ${p.bit})`)}" title="${escapeHtml(p.name)}">${p.key}</button>`;
+    };
+    const hw = CC128M_PERM_BITS.filter(p => !p.key.startsWith('U') && p.key !== 'Exec' && p.key !== 'G');
+    const usr = CC128M_PERM_BITS.filter(p => p.key.startsWith('U'));
+    const mode = CC128M_PERM_BITS.filter(p => p.key === 'Exec' || p.key === 'G');
+
     permsEl.innerHTML = `
-      <div class="perm-grid-3">
-        ${CC128M_PERM_BITS.map(p => {
-          const on = Boolean(cap.meta.perms[p.key]);
-          return `
-          <label class="perm-switch ${on ? 'on' : ''}">
-            <input type="checkbox" class="cc128m-perm-cb" data-bit="${p.bit}" ${on ? 'checked' : ''}/>
-            <span class="perm-name" style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap">${p.key}</span>
-          </label>`;
-        }).join('')}
+      <div class="perm-chip-row">
+        ${hw.map(chipHtml).join('')}
+        <span class="perm-sep" aria-hidden="true"></span>
+        ${usr.map(chipHtml).join('')}
+        <span class="perm-sep" aria-hidden="true"></span>
+        ${mode.map(chipHtml).join('')}
+        <label class="perm-inline-field" for="morello-tbi-input">
+          <span>TBI</span>
+          <input id="morello-tbi-input" type="text" value="0x${cap.meta.flags.toString(16).padStart(2, '0')}" title="TBI flags (addr[63:56])" spellcheck="false" autocomplete="off" />
+        </label>
       </div>
-      <div style="margin-top:8px">
-        <label for="morello-tbi-input" class="field-label">TBI Flags (addr[63:56])</label>
-        <input id="morello-tbi-input" type="text" value="0x${cap.meta.flags.toString(16).padStart(2, '0')}" />
-      </div>`;
-    permsEl.querySelectorAll('.cc128m-perm-cb').forEach(cb => cb.addEventListener('change', () => {
-      const bit = f.ALL_PERMS.lo + Number(cb.dataset.bit);
-      state.metaRaw = setBits(state.metaRaw, bit, bit, cb.checked ? 1n : 0n);
-      onChange();
-    }));
-    document.getElementById('morello-tbi-input').addEventListener('change', e => {
+      <div id="perm-hint" class="perm-hint"></div>`;
+    bindPermHint('Hover a permission chip for its Morello bit name');
+
+    permsEl.querySelectorAll('.perm-chip[data-bit]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const bit = f.ALL_PERMS.lo + Number(btn.dataset.bit);
+        const on = btn.getAttribute('aria-pressed') === 'true';
+        state.metaRaw = setBits(state.metaRaw, bit, bit, on ? 0n : 1n);
+        onChange();
+      });
+    });
+    document.getElementById('morello-tbi-input')?.addEventListener('change', e => {
       const parsed = parseNumInput(e.target.value);
       e.target.toggleAttribute('aria-invalid', parsed === null);
       if (parsed === null) return;
@@ -500,21 +729,38 @@ export function renderInspector(cap, state, onChange) {
   } else {
     document.getElementById('perm-encoding-badge').textContent = `HW=0x${cap.meta.hwperms.toString(16).padStart(3, '0')} U=0x${cap.meta.uperms.toString(16)} OT=0x${cap.meta.otype.toString(16)}`;
     permsEl.innerHTML = `
-      <div class="perm-grid-3">
+      <div class="perm-chip-row">
         ${CC128_PERM_BITS.map(p => {
           const on = Boolean(cap.meta.perms[p.key]);
-          return `
-          <label class="perm-switch ${on ? 'on' : ''}">
-            <input type="checkbox" class="cc128-perm-cb" data-bit="${p.bit}" ${on ? 'checked' : ''}/>
-            <span class="perm-name">${p.key}</span>
-          </label>`;
+          return `<button type="button" class="perm-chip" data-perm-key="${p.key}" data-bit="${p.bit}" aria-pressed="${on ? 'true' : 'false'}" data-desc="${escapeHtml(`${p.key} — ${p.name} (bit ${p.bit})`)}" title="${escapeHtml(p.name)}">${p.key}</button>`;
         }).join('')}
-      </div>`;
-    permsEl.querySelectorAll('.cc128-perm-cb').forEach(cb => cb.addEventListener('change', () => {
-      const bit = f.HWPERMS.lo + Number(cb.dataset.bit);
-      state.metaRaw = setBits(state.metaRaw, bit, bit, cb.checked ? 1n : 0n);
+        <label class="perm-inline-field" for="cc128-up-input">
+          <span>U</span>
+          <input id="cc128-up-input" type="text" value="0x${cap.meta.uperms.toString(16)}" title="User permissions (0x0–0xf)" spellcheck="false" autocomplete="off" />
+        </label>
+      </div>
+      <div id="perm-hint" class="perm-hint"></div>`;
+    bindPermHint('Hover a permission chip for its CHERI-128 bit name');
+
+    permsEl.querySelectorAll('.perm-chip[data-bit]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const bit = f.HWPERMS.lo + Number(btn.dataset.bit);
+        const on = btn.getAttribute('aria-pressed') === 'true';
+        state.metaRaw = setBits(state.metaRaw, bit, bit, on ? 0n : 1n);
+        onChange();
+      });
+    });
+    document.getElementById('cc128-up-input')?.addEventListener('change', e => {
+      const parsed = parseNumInput(e.target.value);
+      e.target.toggleAttribute('aria-invalid', parsed === null);
+      if (parsed === null) return;
+      state.metaRaw = setBits(state.metaRaw, f.UPERMS.hi, f.UPERMS.lo, parsed & 0xfn);
       onChange();
-    }));
+    });
+  }
+
+  if (prevFocusKey) {
+    permsEl.querySelector(`.perm-chip[data-perm-key="${prevFocusKey}"]`)?.focus({ preventScroll: true });
   }
 }
 

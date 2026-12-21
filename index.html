@@ -113,49 +113,51 @@
 
     <!-- Main Full-Bleed Resizable Split-Pane Workbench -->
     <main id="workbench" class="workbench" data-mobile-pane="decode">
-      <!-- LEFT COLUMN: Bit Layout + Rep Window (Top) | Decoded Capability + Permissions (Bottom) -->
+      <!-- LEFT COLUMN: Encoding + Decoded + Permissions (Top) | Representable Region (Bottom) -->
       <div id="col-left" class="col">
-        <section id="pane-bits" class="pane" aria-label="Bit layout and bounds window">
+        <section id="pane-encoding" class="pane" aria-label="Encoding and decoded values">
           <div class="pane-hdr">
-            <span class="pane-title">Bit layout &amp; bounds window</span>
-            <span id="bit-hover-info" class="pane-meta">Click any bit to flip · Hover to inspect field</span>
+            <span class="pane-title">Encoding &amp; decoded values</span>
+            <span id="bit-hover-info" class="pane-meta">Click bit to flip · Click field header to edit</span>
           </div>
-          <div class="pane-body">
-            <div id="bit-ribbon" class="bit-scroll"></div>
-            <div class="geom-box">
-              <div class="geom-head">
-                <span id="geom-summary"></span>
-                <span id="cursor-slider-readout" style="color:var(--ink)"></span>
+          <div class="pane-body encoding-body">
+            <div id="bit-ribbon" class="bit-scroll" tabindex="0" role="region" aria-label="Capability bit fields"></div>
+            <div id="field-editor" class="field-editor hidden" aria-label="Field editor"></div>
+
+            <div class="decode-split">
+              <table class="ledger" aria-label="Decoded capability bounds">
+                <tbody id="decoded-grid"></tbody>
+              </table>
+              <div id="math-grid" class="math-strip" aria-label="Concentrate encoding internals"></div>
+            </div>
+
+            <div id="perms-section" class="perms-section" data-link-key="perms">
+              <div class="perms-hdr">
+                <span class="micro-label">Permissions</span>
+                <span id="perm-encoding-badge" class="pane-meta"></span>
               </div>
-              <div class="svg-wrap">
-                <svg id="rep-svg" viewBox="0 0 860 124" style="min-width:520px" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Capability bounds within representable window"></svg>
-              </div>
-              <div class="scrubber-row">
-                <label for="cursor-slider">Scrub addr</label>
-                <input id="cursor-slider" type="range" min="-50" max="1050" value="500" />
-              </div>
+              <div id="perms-panel"></div>
             </div>
           </div>
         </section>
 
-        <div id="gutter-left-h" class="gutter-h" role="separator" aria-orientation="horizontal" aria-label="Resize bit layout and decoder panes"></div>
+        <div id="gutter-left-h" class="gutter-h" role="separator" aria-orientation="horizontal" aria-label="Resize encoding and bounds panes"></div>
 
-        <section id="pane-decode" class="pane" aria-label="Decoded capability and permissions">
+        <section id="pane-bounds" class="pane" aria-label="Representable region">
           <div class="pane-hdr">
-            <span class="pane-title">Decoded capability &amp; permissions</span>
-            <span id="perm-encoding-badge" class="pane-meta"></span>
+            <span class="pane-title">Representable region</span>
+            <span id="geom-summary" class="pane-meta"></span>
           </div>
           <div class="pane-body">
-            <div class="decode-grid">
-              <div>
-                <table class="ledger" aria-label="Decoded capability bounds">
-                  <tbody id="decoded-grid"></tbody>
-                </table>
-                <div id="math-grid" class="math-strip" aria-label="Concentrate encoding internals"></div>
-              </div>
-              <div>
-                <div id="perms-panel"></div>
-              </div>
+            <div class="geom-head">
+              <span id="cursor-slider-readout" class="mono" style="color:var(--ink)"></span>
+            </div>
+            <div class="svg-wrap">
+              <svg id="rep-svg" viewBox="0 0 860 124" style="min-width:520px" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Capability bounds within representable window"></svg>
+            </div>
+            <div class="scrubber-row">
+              <label for="cursor-slider">Scrub addr</label>
+              <input id="cursor-slider" type="range" min="-50" max="1050" value="500" />
             </div>
           </div>
         </section>

@@ -41,6 +41,7 @@ const state = {
   tag: true,
   refMetaRaw: 0n,
   refAddr: 0n,
+  selectedFieldId: null,
   simLog: [],
 };
 
@@ -316,6 +317,7 @@ function wireControls() {
   document.querySelectorAll('.fmt-btn').forEach(btn => {
     btn.addEventListener('click', () => {
       state.fmtId = btn.dataset.fmt;
+      state.selectedFieldId = null;
       applyPreset('stack');
       const inf = makeInfiniteCap(state.fmtId, state.lvbits);
       state.refMetaRaw = inf.metaRaw;
@@ -586,6 +588,13 @@ function wireShortcutsAndPopover() {
     if (e.key === 'Escape') {
       if (pop?.matches(':popover-open')) {
         pop.hidePopover?.();
+        return;
+      }
+      if (state.selectedFieldId) {
+        const prevId = state.selectedFieldId;
+        state.selectedFieldId = null;
+        renderAll();
+        document.querySelector(`#bit-ribbon .fld-hdr[data-field-id="${prevId}"]`)?.focus({ preventScroll: true });
       }
       return;
     }
@@ -595,6 +604,7 @@ function wireShortcutsAndPopover() {
       const fmtId = FMT_ORDER[Number(e.key) - 1];
       if (fmtId && fmtId !== state.fmtId) {
         state.fmtId = fmtId;
+        state.selectedFieldId = null;
         applyPreset('stack');
         const inf = makeInfiniteCap(state.fmtId, state.lvbits);
         state.refMetaRaw = inf.metaRaw;
@@ -638,6 +648,81 @@ function wireShortcutsAndPopover() {
   });
 }
 
+function wireHoverLinking() {
+  const pane = document.getElementById('pane-encoding');
+  if (!pane) return;
+  const DEFAULT_META = 'Click bit to flip · Click field header to edit';
+
+  const clearLinks = () => {
+    document.querySelectorAll('.is-linked').forEach(el => el.classList.remove('is-linked'));
+    const info = document.getElementById('bit-hover-info');
+    if (info) info.textContent = DEFAULT_META;
+  };
+
+  const applyFromField = (fldBox, bitBtn = null) => {
+    clearLinks();
+    const fid = fldBox.dataset.fieldId;
+    const targets = (fldBox.dataset.targets || '').split(/\s+/).filter(Boolean);
+    document.querySelectorAll(`#bit-ribbon .fld-box[data-field-id="${fid}"]`).forEach(el => el.classList.add('is-linked'));
+    document.querySelectorAll(`#cap-hex-overlay .hex-nib[data-fields~="${fid}"]`).forEach(el => el.classList.add('is-linked'));
+    for (const t of targets) {
+      document.querySelectorAll(`#pane-encoding [data-link-key="${t}"]`).forEach(el => el.classList.add('is-linked'));
+    }
+    const info = document.getElementById('bit-hover-info');
+    if (info) {
+      if (bitBtn) {
+        info.textContent = `bit ${bitBtn.dataset.bit} · ${bitBtn.dataset.fname}${bitBtn.dataset.frange} = ${bitBtn.dataset.fval} — ${bitBtn.dataset.fdesc}`;
+      } else {
+        info.textContent = `${fldBox.dataset.fname}${fldBox.dataset.frange} = ${fldBox.dataset.fval} — ${fldBox.dataset.fdesc}`;
+      }
+    }
+  };
+
+  const applyFromLinkKey = (linkKey) => {
+    clearLinks();
+    const matchingIds = new Set();
+    document.querySelectorAll('#bit-ribbon .fld-box').forEach(box => {
+      const targets = (box.dataset.targets || '').split(/\s+/);
+      if (targets.includes(linkKey)) {
+        box.classList.add('is-linked');
+        matchingIds.add(box.dataset.fieldId);
+      }
+    });
+    matchingIds.forEach(fid => {
+      document.querySelectorAll(`#cap-hex-overlay .hex-nib[data-fields~="${fid}"]`).forEach(el => el.classList.add('is-linked'));
+    });
+    document.querySelectorAll(`#pane-encoding [data-link-key="${linkKey}"]`).forEach(el => el.classList.add('is-linked'));
+  };
+
+  const handleEnter = (e) => {
+    const t = e.target;
+    if (!(t instanceof Element)) return;
+    const bitBtn = t.closest('.bit-btn');
+    const fldBox = t.closest('.fld-box');
+    if (fldBox) {
+      applyFromField(fldBox, bitBtn);
+      return;
+    }
+    const linkEl = t.closest('[data-link-key]');
+    if (linkEl) {
+      applyFromLinkKey(linkEl.dataset.linkKey);
+    }
+  };
+
+  const handleLeave = (e) => {
+    const rel = e.relatedTarget;
+    if (rel instanceof Element && pane.contains(rel)) {
+      if (rel.closest('.fld-box') || rel.closest('[data-link-key]')) return;
+    }
+    clearLinks();
+  };
+
+  pane.addEventListener('mouseover', handleEnter);
+  pane.addEventListener('mouseout', handleLeave);
+  pane.addEventListener('focusin', handleEnter);
+  pane.addEventListener('focusout', handleLeave);
+}
+
 function wireToolbarFocusgroup() {
   if ('focusGroup' in HTMLElement.prototype) return;
   const bar = document.querySelector('.toolbar[role="toolbar"]');
@@ -674,6 +759,7 @@ async function boot() {
   wireMobileTabs();
   wireToolbarFocusgroup();
   wireShortcutsAndPopover();
+  wireHoverLinking();
   try {
     await initWasm();
   } catch (err) {
