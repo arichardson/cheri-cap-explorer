@@ -11,7 +11,7 @@ import {
 } from './format.js';
 import { CC128_MEM_XOR_MASK, FORMATS, OTYPES } from './formats.js';
 import {
-  RULER_LAYOUT,
+  getRulerLayout,
   renderBatchDump,
   renderBitRibbon,
   renderBuilder,
@@ -49,7 +49,7 @@ const state = {
   refMetaRaw: 0n,
   refAddr: 0n,
   selectedFieldId: null,
-  boundsZoom: 'all',
+  boundsZoom: 'region',
   simLog: [],
   simActiveStep: 0,
   cmdHistory: [],
@@ -857,8 +857,9 @@ function wireBoundsRuler() {
     if (!sliderAnchor) return;
     const rect = svg.getBoundingClientRect();
     if (rect.width <= 0) return;
-    const svgX = ((e.clientX - rect.left) / rect.width) * RULER_LAYOUT.viewW;
-    const frac = (svgX - RULER_LAYOUT.x0) / RULER_LAYOUT.barW;
+    const layout = getRulerLayout(svg);
+    const svgX = ((e.clientX - rect.left) / rect.width) * layout.viewW;
+    const frac = (svgX - layout.x0) / layout.barW;
     const gran = sliderAnchor.granularity > 0n ? sliderAnchor.granularity : 1n;
 
     let rawAddr;
@@ -933,6 +934,18 @@ function wireBoundsRuler() {
       renderAll();
     }
   });
+
+  if (typeof ResizeObserver !== 'undefined') {
+    let lastCompact = null;
+    const ro = new ResizeObserver(() => {
+      const compact = getRulerLayout(svg).compact;
+      if (lastCompact !== null && compact !== lastCompact) {
+        renderRepDiagram(currentCap(), state, sliderAnchor);
+      }
+      lastCompact = compact;
+    });
+    ro.observe(svg);
+  }
 }
 
 async function boot() {

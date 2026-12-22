@@ -653,8 +653,8 @@ input[aria-invalid="true"] { border-color: var(--err); outline-color: var(--err)
   background: var(--pane);
   overflow: hidden;
 }
-#pane-encoding { flex: 0 0 var(--left-top-h, 58%); min-height: 220px; }
-#pane-bounds { flex: 1 1 auto; min-height: 160px; }
+#pane-encoding { flex: 0 0 var(--left-top-h, 66%); min-height: 220px; }
+#pane-bounds { flex: 1 1 auto; min-height: 150px; }
 #pane-sim { flex: 0 0 var(--right-top-h, 44%); min-height: 150px; }
 #pane-tools { flex: 1 1 auto; min-height: 180px; }
 
@@ -1000,6 +1000,9 @@ input[aria-invalid="true"] { border-color: var(--err); outline-color: var(--err)
   background: var(--accent-soft);
   color: var(--ink);
   font-weight: 600;
+}
+@media (pointer: coarse) {
+  .zoom-seg button { min-block-size: 32px; padding: 4px 10px; }
 }
 .bounds-body {
   display: flex;
