@@ -297,8 +297,10 @@ function wireSecondaryTabs() {
     });
     const sweepCap = document.getElementById('sweep-caption');
     if (sweepCap) sweepCap.classList.toggle('hidden', tabId !== 'tab-builder');
-    if (tabId === 'tab-builder') renderBuilder(state);
-    else if (tabId === 'tab-diff') renderDiff(currentCap(), state);
+    if (booted) {
+      if (tabId === 'tab-builder') renderBuilder(state);
+      else if (tabId === 'tab-diff') renderDiff(currentCap(), state);
+    }
   };
   activateSecondaryTab = activateTab;
 
@@ -667,6 +669,7 @@ function wireShortcutsAndPopover() {
   }
 
   document.addEventListener('keydown', (e) => {
+    if (!booted) return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     const target = e.target;
     const isEditable = target instanceof Element && (
@@ -885,6 +888,7 @@ function wireBoundsRuler() {
   };
 
   svg.addEventListener('pointerdown', (e) => {
+    if (!booted) return;
     const target = e.target instanceof Element ? e.target.closest('[data-drag-level]') : null;
     if (!target) return;
     const cap = currentCap();
@@ -919,6 +923,7 @@ function wireBoundsRuler() {
   svg.addEventListener('pointercancel', endDrag);
 
   svg.addEventListener('keydown', (e) => {
+    if (!booted) return;
     const cap = currentCap();
     if (cap.bounds.malformed) return;
     if (e.key === 'Home') {
@@ -939,7 +944,7 @@ function wireBoundsRuler() {
     let lastCompact = null;
     const ro = new ResizeObserver(() => {
       const compact = getRulerLayout(svg).compact;
-      if (lastCompact !== null && compact !== lastCompact) {
+      if (booted && lastCompact !== null && compact !== lastCompact) {
         renderRepDiagram(currentCap(), state, sliderAnchor);
       }
       lastCompact = compact;
@@ -948,37 +953,54 @@ function wireBoundsRuler() {
   }
 }
 
+function showBootError(msg) {
+  if (typeof window.__cheriShowBootError === 'function') {
+    window.__cheriShowBootError(msg);
+    return;
+  }
+  const banner = document.getElementById('wasm-error-banner');
+  if (banner) {
+    banner.textContent = msg;
+    banner.classList.remove('hidden');
+  }
+  const badge = document.getElementById('engine-badge');
+  if (badge) badge.textContent = 'WASM · load error';
+}
+
 async function boot() {
-  wireThemeToggle();
-  wireSplitters();
-  wireSecondaryTabs();
-  wireMobileTabs();
-  wireToolbarFocusgroup();
-  wireShortcutsAndPopover();
-  wireHoverLinking();
-  wireBoundsRuler();
+  let wasmInitStarted = false;
+  let wasmInitialized = false;
   try {
+    wireThemeToggle();
+    wireSplitters();
+    wireSecondaryTabs();
+    wireMobileTabs();
+    wireToolbarFocusgroup();
+    wireShortcutsAndPopover();
+    wireHoverLinking();
+    wireBoundsRuler();
+    wasmInitStarted = true;
     await initWasm();
-  } catch (err) {
-    const banner = document.getElementById('wasm-error-banner');
-    if (banner) {
-      banner.textContent = `WebAssembly failed to initialize (${err.message}). Serve this directory over HTTP (e.g. "make dev").`;
-      banner.classList.remove('hidden');
+    wasmInitialized = true;
+    wireControls();
+    const initInf = makeInfiniteCap('rv64y', state.lvbits);
+    state.refMetaRaw = initInf.metaRaw;
+    state.refAddr = 0n;
+    if (!applyHashState(location.hash)) {
+      applyPreset('stack');
     }
-    const badge = document.getElementById('engine-badge');
-    if (badge) badge.textContent = 'WASM · load error';
+    document.getElementById('dump-sample-btn').click();
+    addEventListener('hashchange', () => applyHashState(location.hash));
+    booted = true;
+    window.__cheriBooted = true;
+  } catch (err) {
+    const detail = err?.message || String(err);
+    const msg = (wasmInitStarted && !wasmInitialized)
+      ? `WebAssembly failed to initialize (${detail}). Serve this directory over HTTP (e.g. "make dev").`
+      : `Application failed to initialize (${detail}). Try reloading the page.`;
+    showBootError(msg);
     throw err;
   }
-  wireControls();
-  const initInf = makeInfiniteCap('rv64y', state.lvbits);
-  state.refMetaRaw = initInf.metaRaw;
-  state.refAddr = 0n;
-  if (!applyHashState(location.hash)) {
-    applyPreset('stack');
-  }
-  document.getElementById('dump-sample-btn').click();
-  addEventListener('hashchange', () => applyHashState(location.hash));
-  booted = true;
 }
 
 boot();

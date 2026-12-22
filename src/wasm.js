@@ -21,8 +21,10 @@ export async function initWasm(wasmUrl = new URL('../wasm/cheri_cap.wasm', impor
     const bytes = await readFile(wasmUrl);
     ({ instance } = await WebAssembly.instantiate(bytes));
   } else {
-    const resp = await fetch(wasmUrl);
-    if (!resp.ok) throw new Error(`Failed to fetch ${wasmUrl} (HTTP ${resp.status})`);
+    const url = new URL(wasmUrl, import.meta.url);
+    if (!url.search) url.search = new URL(import.meta.url).search;
+    const resp = await fetch(url);
+    if (!resp.ok) throw new Error(`Failed to fetch ${url} (HTTP ${resp.status})`);
     if (WebAssembly.instantiateStreaming) {
       try {
         ({ instance } = await WebAssembly.instantiateStreaming(resp.clone()));

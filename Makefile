@@ -19,10 +19,7 @@ test: $(GENERATED)
 	node tests/wasm.test.mjs
 
 dist: $(GENERATED)
-	rm -rf dist
-	mkdir -p dist/wasm
-	cp -r index.html styles src dist/
-	cp wasm/cheri_cap.wasm dist/wasm/
+	node scripts/dist.mjs
 
 clean:
 	rm -rf dist wasm/cheri_cap.wasm src/generated

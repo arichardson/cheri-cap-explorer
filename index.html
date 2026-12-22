@@ -309,6 +309,29 @@
     </nav>
   </div>
 
-  <script type="module" src="src/main.js"></script>
+  <script>
+    window.__cheriBooted = false;
+    window.__cheriShowBootError = function (msg) {
+      const banner = document.getElementById('wasm-error-banner');
+      if (banner) {
+        banner.textContent = msg;
+        banner.classList.remove('hidden');
+      }
+      const badge = document.getElementById('engine-badge');
+      if (badge) badge.textContent = 'WASM · load error';
+    };
+    window.addEventListener('error', function (e) {
+      if (window.__cheriBooted) return;
+      const msg = e && e.message ? e.message : 'Failed to initialize application.';
+      window.__cheriShowBootError(msg + ' Try reloading the page.');
+    });
+    window.addEventListener('unhandledrejection', function (e) {
+      if (window.__cheriBooted) return;
+      const reason = e && e.reason;
+      const msg = reason && reason.message ? reason.message : String(reason || 'Unhandled startup error');
+      window.__cheriShowBootError(msg);
+    });
+  </script>
+  <script type="module" src="src/main.js" onerror="window.__cheriShowBootError('Failed to load application script. Serve this directory over HTTP or reload the page.')"></script>
 </body>
 </html>

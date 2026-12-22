@@ -964,7 +964,7 @@ input[aria-invalid="true"] { border-color: var(--err); outline-color: var(--err)
   .fld-ed-bit button { min-inline-size: 44px; min-block-size: 44px; }
 }
 
-/* Representable Region 3-Level Zoomable Ruler */
+/* Representable Region Zoomable Ruler */
 .bounds-hdr-right {
   display: inline-flex;
   align-items: center;
