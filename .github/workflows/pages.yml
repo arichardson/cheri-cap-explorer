@@ -24,7 +24,7 @@ jobs:
           node-version: "22"
       - name: Install clang and lld for wasm32 build
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang lld
-      - name: Build WASM and C-derived constants from pinned cheri-compressed-cap
+      - name: Build WASM from pinned cheri-compressed-cap
         run: make wasm
       - name: Run WASM tests
         run: make test

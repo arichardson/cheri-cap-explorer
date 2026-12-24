@@ -1,17 +1,159 @@
-// Freestanding cheri-compressed-cap WASM loader and high-level capability API.
+// Freestanding C++ cheri-compressed-cap WASM loader, embedded metadata hydration,
+// and unified format-dispatched capability API.
 
-import {
-  CC128_PERM_BITS,
-  CC128M_PERM_BITS,
-  FORMATS,
-  OTYPES,
-  RVY_PERM_BITS,
-  decodeRv32yApM,
-  morelloBoundsAddr,
-} from './formats.js';
+export const FMT_IDS = Object.freeze({ rv64y: 0, rv32y: 1, cc128: 2, cc128m: 3 });
+
+export const STATUS = Object.freeze({
+  OK: 0,
+  SEALED: 1,
+  MALFORMED: 2,
+  MORELLO_SIGN_CHANGE: 3,
+  UNREPRESENTABLE: 4,
+  MONOTONICITY: 5,
+  INEXACT: 6,
+  NO_EXEC: 7,
+  ALREADY_SEALED: 8,
+  MORELLO_TBI_BOUND: 9,
+});
+
+export let CC128_MEM_XOR_MASK = 0n;
+export const FORMATS = {};
+export const OTYPES = {};
+export const RVY_PERM_BITS = {};
+export const CC128_PERM_BITS = [];
+export const CC128M_PERM_BITS = [];
+export const RV32Y_AP_TABLE = {};
+
+const RVY_PERM_KEYS = Object.freeze({
+  PERM_WRITE: 'W',
+  PERM_LOAD_MUTABLE: 'LM',
+  PERM_ELEVATE_LEVEL: 'LG',
+  PERM_STORE_LEVEL: 'SL',
+  PERM_LEVEL: 'G',
+  PERM_CAPABILITY: 'C',
+  PERM_ACCESS_SYS_REGS: 'ASR',
+  PERM_EXECUTE: 'X',
+  PERM_READ: 'R',
+});
+
+const CC128_PERM_LABELS = Object.freeze({
+  PERM_GLOBAL: ['G', 'Global'],
+  PERM_EXECUTE: ['X', 'Execute'],
+  PERM_LOAD: ['R', 'Load'],
+  PERM_STORE: ['W', 'Store'],
+  PERM_LOAD_CAP: ['LC', 'Load Cap'],
+  PERM_STORE_CAP: ['SC', 'Store Cap'],
+  PERM_STORE_LOCAL: ['SL', 'Store Local'],
+  PERM_SEAL: ['Seal', 'Seal'],
+  PERM_CINVOKE: ['CInv', 'CInvoke'],
+  PERM_UNSEAL: ['Unseal', 'Unseal'],
+  PERM_ACCESS_SYS_REGS: ['ASR', 'ASR'],
+  PERM_SETCID: ['SetCID', 'SetCID'],
+});
+
+const CC128M_PERM_LABELS = Object.freeze({
+  PERM_LOAD: ['R', 'Load (R)'],
+  PERM_STORE: ['W', 'Store (W)'],
+  PERM_EXECUTE: ['X', 'Execute (X)'],
+  PERM_LOAD_CAP: ['LC', 'Load Cap'],
+  PERM_STORE_CAP: ['SC', 'Store Cap'],
+  PERM_STORE_LOCAL: ['SL', 'Store Local'],
+  PERM_SEAL: ['Seal', 'Seal'],
+  PERM_UNSEAL: ['Unseal', 'Unseal'],
+  PERM_SYSTEM: ['Sys', 'System'],
+  PERM_BRANCH_SEALED_PAIR: ['BSP', 'BSP'],
+  PERM_SETCID: ['SetCID', 'SetCID'],
+  PERM_MUTABLE_LOAD: ['ML', 'MutLoad'],
+  PERM_EXECUTIVE: ['Exec', 'Executive'],
+  PERM_GLOBAL: ['G', 'Global'],
+});
 
 let wasmEx = null;
 let wasmResultPtr = 0;
+
+function hydrateMetadata(ex) {
+  const ptr = ex.cc_metadata_ptr();
+  const len = ex.cc_metadata_len();
+  const json = new TextDecoder().decode(new Uint8Array(ex.memory.buffer, ptr, len));
+  const raw = JSON.parse(json);
+
+  for (const [fmtId, f] of Object.entries(raw.formats)) {
+    const bits = BigInt(f.xlen);
+    const fields = { ...f.fields };
+    if (fields.EXPONENT_FORMAT) fields.EF = fields.EXPONENT_FORMAT;
+    if (fields.INTERNAL_EXPONENT || fields.EXPONENT_ZERO) {
+      fields.IE = fields.INTERNAL_EXPONENT || fields.EXPONENT_ZERO;
+    }
+    if (fields.EXPONENT_HIGH_PART) fields.TE = fields.EXPONENT_HIGH_PART;
+    if (fields.EXPONENT_LOW_PART) fields.BE = fields.EXPONENT_LOW_PART;
+
+    FORMATS[fmtId] = Object.freeze({
+      id: f.id,
+      name: f.name,
+      capBits: f.capBits,
+      xlen: f.xlen,
+      hexDigits: f.hexDigits,
+      mw: f.mw,
+      ew: f.ew,
+      maxE: f.maxE,
+      maxEncodableE: f.maxEncodableE,
+      addrMask: (1n << bits) - 1n,
+      maxTop: 1n << bits,
+      metaMask: (1n << bits) - 1n,
+      memXorMask: BigInt(f.memXorMask),
+      ebtMask: BigInt(f.ebtMask),
+      nullMeta: BigInt(f.nullMeta),
+      infiniteMeta: Object.freeze({ 0: BigInt(f.infiniteMeta['0']), 1: BigInt(f.infiniteMeta['1']) }),
+      permsAll: f.permsAll,
+      upermsAll: f.upermsAll,
+      upermsShft: f.upermsShft,
+      permsMask: f.permsMask,
+      fields: Object.freeze(fields),
+    });
+
+    const ot = {};
+    for (const [k, v] of Object.entries(f.otypes)) {
+      ot[k.startsWith('OTYPE_') ? k.slice(6) : k] = v;
+    }
+    OTYPES[fmtId] = Object.freeze(ot);
+  }
+
+  CC128_MEM_XOR_MASK = FORMATS.cc128.memXorMask;
+
+  for (const p of raw.formats.rv64y.perms) {
+    const key = RVY_PERM_KEYS[p.name];
+    if (key) RVY_PERM_BITS[key] = p.mask;
+  }
+
+  CC128_PERM_BITS.length = 0;
+  for (const p of [...raw.formats.cc128.perms].sort((a, b) => a.bit - b.bit)) {
+    const label = CC128_PERM_LABELS[p.name];
+    CC128_PERM_BITS.push({ key: label ? label[0] : p.name, name: label ? label[1] : p.name, bit: p.bit, mask: p.mask });
+  }
+
+  CC128M_PERM_BITS.length = 0;
+  const mPerms = [...raw.formats.cc128m.perms].sort((a, b) => b.bit - a.bit);
+  const mFmt = raw.formats.cc128m;
+  const uCount = Math.round(Math.log2(mFmt.upermsAll + 1));
+  const uEntries = [];
+  for (let u = uCount - 1; u >= 0; u--) {
+    const bit = mFmt.upermsShft + u;
+    uEntries.push({ key: `U${u}`, name: `User[${u}]`, bit, mask: 1 << bit });
+  }
+  let insertedU = false;
+  for (const p of mPerms) {
+    if (!insertedU && p.bit < mFmt.upermsShft) {
+      CC128M_PERM_BITS.push(...uEntries);
+      insertedU = true;
+    }
+    const label = CC128M_PERM_LABELS[p.name];
+    CC128M_PERM_BITS.push({ key: label ? label[0] : p.name, name: label ? label[1] : p.name, bit: p.bit, mask: p.mask });
+  }
+  if (!insertedU) CC128M_PERM_BITS.push(...uEntries);
+
+  RV32Y_AP_TABLE[0] = Object.freeze(raw.rv32yApTable['0']);
+  RV32Y_AP_TABLE[1] = Object.freeze(raw.rv32yApTable['1']);
+}
 
 export async function initWasm(wasmUrl = new URL('../wasm/cheri_cap.wasm', import.meta.url)) {
   if (wasmEx) return wasmEx;
@@ -38,12 +180,17 @@ export async function initWasm(wasmUrl = new URL('../wasm/cheri_cap.wasm', impor
     }
   }
   wasmEx = instance.exports;
-  wasmResultPtr = wasmEx.cheri_wasm_result_ptr();
+  wasmResultPtr = wasmEx.cc_result_ptr();
+  hydrateMetadata(wasmEx);
   return wasmEx;
 }
 
+function fmtNum(fmtId) {
+  return FMT_IDS[fmtId] ?? 0;
+}
+
 function readWasmResult() {
-  const u64 = new BigUint64Array(wasmEx.memory.buffer, wasmResultPtr, 22);
+  const u64 = new BigUint64Array(wasmEx.memory.buffer, wasmResultPtr, 23);
   const meta = u64[15], bt = u64[16], corr = u64[17], perms = u64[18];
   const s8 = (v) => (v > 127 ? v - 256 : v);
   return {
@@ -68,6 +215,9 @@ function readWasmResult() {
     level: Number((meta >> 14n) & 1n),
     hasReserved: Boolean((meta >> 15n) & 1n),
     permsValid: Boolean((meta >> 16n) & 1n),
+    alignBits: Number((meta >> 17n) & 0x7fn),
+    lCout: Number((meta >> 24n) & 1n),
+    lMsb: Number((meta >> 25n) & 1n),
     B: BigInt(Number(bt & 0xffffn)),
     T: BigInt(Number((bt >> 16n) & 0xffffn)),
     A: BigInt(Number((bt >> 32n) & 0xffffn)),
@@ -82,31 +232,30 @@ function readWasmResult() {
     boundsAddr: u64[19],
     ebtOut: u64[20],
     rawApField: Number(u64[21]),
+    status: Number(u64[22]),
   };
 }
 
-export function decodeCapability(fmtId, metaIn, addrIn, tagIn, { isMemXor = false, lvbits = 1 } = {}) {
+function decodeRv32yApEntry(apm5, lv) {
+  const entry = RV32Y_AP_TABLE[lv][Number(BigInt(apm5) & 0x1fn)];
+  if (!entry.valid) {
+    return { ...entry, reserved: true, label: `Reserved (Q${entry.quadrant}.${entry.field}${lv ? '' : ', lvbits=0'})` };
+  }
+  const keys = lv ? ['R', 'W', 'X', 'C', 'LM', 'LG', 'SL', 'ASR'] : ['R', 'W', 'X', 'C', 'LM', 'ASR'];
+  const active = keys.filter((k) => Boolean(entry.perms & RVY_PERM_BITS[k]));
+  const permStr = active.length ? active.join('+') : 'NONE';
+  const modeStr = entry.mode === null ? '' : (entry.mode === 0 ? ' (Cap)' : ' (Int)');
+  return { ...entry, reserved: false, label: `${permStr}${modeStr}` };
+}
+
+function buildCapObject(fmtId, lv) {
   const fmt = FORMATS[fmtId];
-  const metaMasked = metaIn & fmt.metaMask;
-  const addr = addrIn & fmt.addrMask;
-  const tag = Boolean(tagIn);
-  const lv = lvbits ? 1 : 0;
-
-  if (fmtId === 'rv64y') wasmEx.cc128r_wasm_decode(metaMasked, addr, tag ? 1 : 0, lv);
-  else if (fmtId === 'rv32y') wasmEx.cc64r_wasm_decode(Number(metaMasked), Number(addr), tag ? 1 : 0, lv);
-  else if (fmtId === 'cc128') wasmEx.cc128_wasm_decode(metaMasked, addr, tag ? 1 : 0, isMemXor ? 1 : 0);
-  else wasmEx.cc128m_wasm_decode(metaMasked, addr, tag ? 1 : 0);
-
   const w = readWasmResult();
-  const ef = w.IE ? 0 : 1;
-  const halfEw = Math.floor(fmt.ew / 2);
-  const alignBits = ef === 1 ? 0 : (fmtId === 'cc128m' && w.E === fmt.maxEncodableE ? 0 : (w.E + halfEw));
-  const subMask = (1n << BigInt(fmt.mw - 2)) - 1n;
-  const lCout = (w.T & subMask) < (w.B & subMask) ? 1 : 0;
   const bounds = {
-    ef, l8: fmtId === 'rv32y' ? Number(w.reserved) : 0,
+    ef: w.IE ? 0 : 1,
+    l8: fmtId === 'rv32y' ? Number(w.reserved) : 0,
     E: w.E, B: w.B, T: w.T, A: w.A, R: w.R,
-    cb: w.cb, ct: w.ct, lCout, lMsb: w.IE ? 1 : (fmtId === 'rv32y' ? Number(w.reserved) : 0),
+    cb: w.cb, ct: w.ct, lCout: w.lCout, lMsb: w.lMsb,
     malformed: !w.boundsValid,
     nonCanonicalInfinite: w.nonCanonicalInfinite,
     boundsAddr: w.boundsAddr,
@@ -115,42 +264,38 @@ export function decodeCapability(fmtId, metaIn, addrIn, tagIn, { isMemXor = fals
     inBounds: w.boundsValid && w.boundsAddr >= w.base && w.boundsAddr < w.top,
     isInfinite: w.boundsValid && w.base === 0n && w.top === fmt.maxTop,
     repMin: w.repMin, repMax: w.repMax, repSpan: w.repSpan,
-    alignBits, granularity: 1n << BigInt(alignBits),
+    alignBits: w.alignBits, granularity: 1n << BigInt(w.alignBits),
   };
 
   let meta;
-  if (fmtId === 'rv64y') {
+  if (fmtId === 'rv64y' || fmtId === 'rv32y') {
+    const is64 = fmtId === 'rv64y';
     const perms = {
       R: Boolean(w.hwperms & RVY_PERM_BITS.R), W: Boolean(w.hwperms & RVY_PERM_BITS.W),
       X: Boolean(w.hwperms & RVY_PERM_BITS.X), C: Boolean(w.hwperms & RVY_PERM_BITS.C),
       LM: Boolean(w.hwperms & RVY_PERM_BITS.LM), LG: Boolean(lv && (w.hwperms & RVY_PERM_BITS.LG)),
       SL: Boolean(lv && (w.hwperms & RVY_PERM_BITS.SL)), ASR: Boolean(w.hwperms & RVY_PERM_BITS.ASR),
     };
-    meta = {
+    const ot = OTYPES[fmtId];
+    const baseMeta = {
       ct: w.otype, sealed: w.sealed,
-      otypeName: w.otype === OTYPES.rv64y.UNSEALED ? 'Unsealed' : 'Sentry (CT=1)',
-      gl: w.level, ap: w.rawApField, hwperms: w.hwperms, perms, permsValid: w.permsValid,
-      mode: w.flags,
-      modeName: w.flags === 0 ? 'Cap Mode (0)' : 'Int Mode (1)',
-      sdp: w.uperms, hasReservedSet: w.hasReserved,
+      otypeName: w.otype === ot.UNSEALED ? 'Unsealed' : 'Sentry (CT=1)',
+      gl: w.level, hwperms: w.hwperms, perms, permsValid: w.permsValid, sdp: w.uperms,
     };
-  } else if (fmtId === 'rv32y') {
-    const apDecoded = decodeRv32yApM(w.rawApField, lv);
-    const perms = {
-      R: Boolean(w.hwperms & RVY_PERM_BITS.R), W: Boolean(w.hwperms & RVY_PERM_BITS.W),
-      X: Boolean(w.hwperms & RVY_PERM_BITS.X), C: Boolean(w.hwperms & RVY_PERM_BITS.C),
-      LM: Boolean(w.hwperms & RVY_PERM_BITS.LM), LG: Boolean(lv && (w.hwperms & RVY_PERM_BITS.LG)),
-      SL: Boolean(lv && (w.hwperms & RVY_PERM_BITS.SL)), ASR: Boolean(w.hwperms & RVY_PERM_BITS.ASR),
-    };
-    meta = {
-      ct: w.otype, sealed: w.sealed,
-      otypeName: w.otype === OTYPES.rv32y.UNSEALED ? 'Unsealed' : 'Sentry (CT=1)',
-      gl: w.level, apm: w.rawApField, apDecoded, hwperms: w.hwperms,
-      perms, permsValid: w.permsValid,
-      mode: apDecoded.mode,
-      modeName: apDecoded.mode === null ? 'N/A (non-exec)' : (apDecoded.mode === 0 ? 'Cap Mode (0)' : 'Int Mode (1)'),
-      sdp: w.uperms, hasReservedSet: w.hasReserved || apDecoded.reserved,
-    };
+    if (is64) {
+      meta = {
+        ...baseMeta, ap: w.rawApField, mode: w.flags,
+        modeName: w.flags === 0 ? 'Cap Mode (0)' : 'Int Mode (1)',
+        hasReservedSet: w.hasReserved,
+      };
+    } else {
+      const apDecoded = decodeRv32yApEntry(w.rawApField, lv);
+      meta = {
+        ...baseMeta, apm: w.rawApField, apDecoded, mode: apDecoded.mode,
+        modeName: apDecoded.mode === null ? 'N/A (non-exec)' : (apDecoded.mode === 0 ? 'Cap Mode (0)' : 'Int Mode (1)'),
+        hasReservedSet: w.hasReserved || apDecoded.reserved,
+      };
+    }
   } else if (fmtId === 'cc128m') {
     const ot = OTYPES.cc128m;
     const perms = {};
@@ -182,55 +327,120 @@ export function decodeCapability(fmtId, metaIn, addrIn, tagIn, { isMemXor = fals
       reserved: w.reserved, hasReservedSet: w.hasReserved,
     };
   }
+
   return {
-    fmtId, tag, metaRaw: fmtId === 'cc128m' ? w.pesbtMem : w.pesbtRaw,
-    metaMem: w.pesbtMem, addr: w.addr, bounds, meta, engine: 'wasm',
+    cap: {
+      fmtId,
+      tag: w.tag,
+      metaRaw: fmtId === 'cc128m' ? w.pesbtMem : w.pesbtRaw,
+      metaMem: w.pesbtMem,
+      addr: w.addr,
+      bounds,
+      meta,
+      engine: 'wasm',
+    },
+    exact: w.exact,
+    status: w.status,
   };
+}
+
+export function decodeCapability(fmtId, metaIn, addrIn, tagIn, { isMemXor = false, lvbits = 1 } = {}) {
+  const fmt = FORMATS[fmtId];
+  const lv = lvbits ? 1 : 0;
+  wasmEx.cc_decode(fmtNum(fmtId), metaIn & fmt.metaMask, addrIn & fmt.addrMask, tagIn ? 1 : 0, lv, isMemXor ? 1 : 0);
+  return buildCapObject(fmtId, lv).cap;
 }
 
 export function computeBoundsEncoding(fmtId, reqBase, reqLen, lvbits = 1) {
   const fmt = FORMATS[fmtId];
-  const halfEw = Math.floor(fmt.ew / 2);
   const rawBase = reqBase & fmt.addrMask;
-  const base = fmtId === 'cc128m' ? morelloBoundsAddr(rawBase) : rawBase;
+  const baddr = boundsAddr(fmtId, rawBase);
   const len = reqLen < 0n ? 0n : (reqLen > fmt.maxTop ? fmt.maxTop : reqLen);
-  const lv = lvbits ? 1 : 0;
   const lenLo = len & ((1n << 64n) - 1n);
   const lenHi = Number(len >> 64n);
-
-  if (fmtId === 'rv64y') wasmEx.cc128r_wasm_compute_bounds(rawBase, lenLo, lenHi, lv);
-  else if (fmtId === 'rv32y') wasmEx.cc64r_wasm_compute_bounds(Number(rawBase), len, lv);
-  else if (fmtId === 'cc128') wasmEx.cc128_wasm_compute_bounds(rawBase, lenLo, lenHi);
-  else wasmEx.cc128m_wasm_compute_bounds(rawBase, lenLo, lenHi);
-
+  wasmEx.cc_compute_bounds(fmtNum(fmtId), rawBase, lenLo, lenHi, lvbits ? 1 : 0);
   const w = readWasmResult();
-  const ef = w.IE ? 0 : 1;
-  const alignBits = ef === 1 ? 0 : (fmtId === 'cc128m' && w.E === fmt.maxEncodableE ? 0 : (w.E + halfEw));
-  const reqTop = base + len;
+  const reqTop = baddr + len;
   return {
-    ef, E: w.E, alignBits, granularity: 1n << BigInt(alignBits),
-    cram: w.cram, crrl: w.crrl === 0n && len > 0n ? fmt.maxTop : w.crrl,
-    roundedBase: w.base, roundedTop: w.top, roundedLen: w.length,
-    padBefore: base >= w.base ? (base - w.base) : 0n,
+    ef: w.IE ? 0 : 1,
+    E: w.E,
+    alignBits: w.alignBits,
+    granularity: 1n << BigInt(w.alignBits),
+    cram: w.cram,
+    crrl: w.crrl === 0n && len > 0n ? fmt.maxTop : w.crrl,
+    roundedBase: w.base,
+    roundedTop: w.top,
+    roundedLen: w.length,
+    padBefore: baddr >= w.base ? (baddr - w.base) : 0n,
     padAfter: w.top >= reqTop ? (w.top - reqTop) : 0n,
-    exact: w.exact, boundsBits: w.ebtOut,
+    exact: w.exact,
+    boundsBits: w.ebtOut,
   };
 }
 
-export function isRepresentable(fmtId, metaRaw, curAddr, newAddr, lvbits = 1) {
-  const lv = lvbits ? 1 : 0;
-  if (fmtId === 'rv64y') return wasmEx.cc128r_wasm_is_representable(metaRaw, curAddr, newAddr, lv) !== 0;
-  if (fmtId === 'rv32y') return wasmEx.cc64r_wasm_is_representable(Number(metaRaw), Number(curAddr), Number(newAddr), lv) !== 0;
-  if (fmtId === 'cc128') return wasmEx.cc128_wasm_is_representable(metaRaw, curAddr, newAddr) !== 0;
-  return wasmEx.cc128m_wasm_is_representable(metaRaw, curAddr, newAddr) !== 0;
+export function isRepresentable(fmtId, metaRaw, curAddr, newAddr, lvbits = 1, precise = true) {
+  return wasmEx.cc_is_representable(fmtNum(fmtId), metaRaw, curAddr, newAddr, lvbits ? 1 : 0, precise ? 1 : 0) !== 0;
 }
 
-export function setRvyPerms(fmtId, metaRaw, addr, tag, lvbits, reqPerms) {
+export function boundsAddr(fmtId, addr) {
+  const fmt = FORMATS[fmtId];
+  return wasmEx.cc_bounds_addr(fmtNum(fmtId), addr & fmt.addrMask);
+}
+
+export function legalizePerms(fmtId, metaRaw, addr, tag, lvbits, reqPerms) {
+  return Number(wasmEx.cc_legalize_perms(fmtNum(fmtId), metaRaw, addr, tag ? 1 : 0, lvbits ? 1 : 0, BigInt(reqPerms)));
+}
+
+export function setPerms(fmtId, metaRaw, addr, tag, lvbits, reqPerms, preserveSw = true) {
   const lv = lvbits ? 1 : 0;
-  if (fmtId === 'rv64y') {
-    return wasmEx.cc128r_wasm_set_perms(metaRaw, addr, tag ? 1 : 0, lv, BigInt(reqPerms));
-  }
-  return BigInt(wasmEx.cc64r_wasm_set_perms(Number(metaRaw), Number(addr), tag ? 1 : 0, lv, Number(BigInt(reqPerms) & 0xffffffffn)));
+  wasmEx.cc_set_perms(fmtNum(fmtId), metaRaw, addr, tag ? 1 : 0, lv, BigInt(reqPerms), preserveSw ? 1 : 0);
+  return buildCapObject(fmtId, lv);
+}
+
+export function andPerms(fmtId, metaRaw, addr, tag, lvbits, permMask) {
+  const lv = lvbits ? 1 : 0;
+  wasmEx.cc_and_perms(fmtNum(fmtId), metaRaw, addr, tag ? 1 : 0, lv, BigInt(permMask));
+  return buildCapObject(fmtId, lv);
+}
+
+export function setSwPerms(fmtId, metaRaw, addr, tag, lvbits, swPerms) {
+  const lv = lvbits ? 1 : 0;
+  wasmEx.cc_set_sw_perms(fmtNum(fmtId), metaRaw, addr, tag ? 1 : 0, lv, Number(swPerms));
+  return buildCapObject(fmtId, lv);
+}
+
+export function setLevel(fmtId, metaRaw, addr, tag, lvbits, level) {
+  const lv = lvbits ? 1 : 0;
+  wasmEx.cc_set_level(fmtNum(fmtId), metaRaw, addr, tag ? 1 : 0, lv, level ? 1 : 0);
+  return buildCapObject(fmtId, lv);
+}
+
+export function setAddr(fmtId, metaRaw, addr, tag, lvbits, newAddr) {
+  const lv = lvbits ? 1 : 0;
+  wasmEx.cc_set_addr(fmtNum(fmtId), metaRaw, addr, tag ? 1 : 0, lv, newAddr);
+  return buildCapObject(fmtId, lv);
+}
+
+export function setBounds(fmtId, metaRaw, addr, tag, lvbits, reqLen, exactOnly = true) {
+  const fmt = FORMATS[fmtId];
+  const lv = lvbits ? 1 : 0;
+  const len = reqLen < 0n ? 0n : (reqLen > fmt.maxTop ? fmt.maxTop : reqLen);
+  const lenLo = len & ((1n << 64n) - 1n);
+  const lenHi = Number(len >> 64n);
+  wasmEx.cc_set_bounds(fmtNum(fmtId), metaRaw, addr, tag ? 1 : 0, lv, lenLo, lenHi, exactOnly ? 1 : 0);
+  return buildCapObject(fmtId, lv);
+}
+
+export function setMode(fmtId, metaRaw, addr, tag, lvbits, mode) {
+  const lv = lvbits ? 1 : 0;
+  wasmEx.cc_set_mode(fmtNum(fmtId), metaRaw, addr, tag ? 1 : 0, lv, mode ? 1 : 0);
+  return buildCapObject(fmtId, lv);
+}
+
+export function setOtype(fmtId, metaRaw, addr, tag, lvbits, otype, checkSealed = false) {
+  const lv = lvbits ? 1 : 0;
+  wasmEx.cc_set_otype(fmtNum(fmtId), metaRaw, addr, tag ? 1 : 0, lv, Number(otype), checkSealed ? 1 : 0);
+  return buildCapObject(fmtId, lv);
 }
 
 export function replaceBoundsBits(fmtId, metaRaw, boundsBits) {

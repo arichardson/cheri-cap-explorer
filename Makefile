@@ -1,12 +1,12 @@
 PORT ?= 8765
 
-GENERATED := wasm/cheri_cap.wasm src/generated/cc_constants.js
+GENERATED := wasm/cheri_cap.wasm
 
 .PHONY: all wasm dev test dist clean
 
 all: wasm
 
-$(GENERATED): wasm/cheri_wasm_api.c wasm/gen_constants.c wasm/build.sh wasm/cheri-compressed-cap.env
+$(GENERATED): wasm/cheri_wasm_api.cpp wasm/build.sh wasm/cheri-compressed-cap.env wasm/shim/assert.h wasm/shim/string.h
 	bash wasm/build.sh
 
 wasm:
@@ -22,4 +22,4 @@ dist: $(GENERATED)
 	node scripts/dist.mjs
 
 clean:
-	rm -rf dist wasm/cheri_cap.wasm src/generated
+	rm -rf dist wasm/cheri_cap.wasm

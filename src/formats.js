@@ -1,5 +1,5 @@
-// UI metadata and helpers layered on top of C-generated constants from
-// src/generated/cc_constants.js (produced directly from cheri-compressed-cap).
+// UI metadata and field-layout helpers layered on top of metadata hydrated
+// directly from the cheri-compressed-cap WASM binary.
 
 import {
   CC128_MEM_XOR_MASK,
@@ -9,7 +9,7 @@ import {
   OTYPES,
   RV32Y_AP_TABLE,
   RVY_PERM_BITS,
-} from './generated/cc_constants.js';
+} from './wasm.js';
 
 export {
   CC128_MEM_XOR_MASK,
@@ -47,12 +47,6 @@ export function decodeRv32yApM(apm5, lvbits = 1) {
   const permStr = active.length ? active.join('+') : 'NONE';
   const modeStr = entry.mode === null ? '' : (entry.mode === 0 ? ' (Cap)' : ' (Int)');
   return { ...entry, reserved: false, label: `${permStr}${modeStr}` };
-}
-
-export function morelloBoundsAddr(addr) {
-  let c = addr & 0x00ffffffffffffffn;
-  if (c & (1n << 55n)) c |= 0xff00000000000000n;
-  return c;
 }
 
 const FIELD_TARGETS = Object.freeze({

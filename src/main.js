@@ -7,9 +7,15 @@ import {
   formatCapText,
   parseCapHexInput,
   parseNumInput,
-  setBits,
 } from './format.js';
-import { CC128_MEM_XOR_MASK, FORMATS, OTYPES } from './formats.js';
+import {
+  CC128_MEM_XOR_MASK,
+  CC128_PERM_BITS,
+  CC128M_PERM_BITS,
+  FORMATS,
+  OTYPES,
+  RVY_PERM_BITS,
+} from './formats.js';
 import {
   getRulerLayout,
   renderBatchDump,
@@ -30,11 +36,14 @@ import {
   simulateInstruction,
 } from './sim.js';
 import {
+  boundsAddr,
   computeBoundsEncoding,
   decodeCapability,
   initWasm,
   makeInfiniteCap,
   replaceBoundsBits,
+  setOtype,
+  setPerms,
 } from './wasm.js';
 
 const FMT_ORDER = ['rv64y', 'rv32y', 'cc128', 'cc128m'];
@@ -262,18 +271,21 @@ function applyPreset(name) {
   refreshSimQuickChips();
 }
 
+function applyBoundsAddr(nextBoundsAddr) {
+  const fmt = FORMATS[state.fmtId];
+  if (state.fmtId === 'cc128m') {
+    const tbi = state.addr ^ boundsAddr('cc128m', state.addr);
+    state.addr = tbi | (nextBoundsAddr & 0x00ffffffffffffffn);
+  } else {
+    state.addr = nextBoundsAddr & fmt.addrMask;
+  }
+}
+
 function stepAddrByGranule(dir, mult = 1n) {
   const cap = currentCap();
   if (cap.bounds.malformed) return;
-  const fmt = FORMATS[state.fmtId];
   const delta = cap.bounds.granularity * mult * BigInt(dir);
-  if (state.fmtId === 'cc128m') {
-    const tbi = state.addr & 0xff00000000000000n;
-    const nextLo = (cap.bounds.boundsAddr + delta) & 0x00ffffffffffffffn;
-    state.addr = tbi | nextLo;
-  } else {
-    state.addr = (state.addr + delta) & fmt.addrMask;
-  }
+  applyBoundsAddr(boundsAddr(state.fmtId, state.addr) + delta);
   renderAll();
 }
 
@@ -631,22 +643,43 @@ function wireControls() {
   document.getElementById('dump-sample-btn').addEventListener('click', () => {
     const inf = makeInfiniteCap(state.fmtId, state.lvbits);
     const fmt = FORMATS[state.fmtId];
-    const f = fmt.fields;
-    const mk = (base, len, addr, perms, seal = false, tag = true) => {
-      const enc = computeBoundsEncoding(state.fmtId, base, len, state.lvbits);
+    const lv = state.lvbits ? 1 : 0;
+    const permMask = (keys) => {
+      if (state.fmtId === 'rv64y' || state.fmtId === 'rv32y') {
+        let mask = 0;
+        for (const k of keys) {
+          if (!lv && (k === 'LG' || k === 'SL' || k === 'G')) continue;
+          mask |= RVY_PERM_BITS[k] || 0;
+        }
+        return mask;
+      }
+      const list = state.fmtId === 'cc128m' ? CC128M_PERM_BITS : CC128_PERM_BITS;
+      let mask = 0;
+      for (const p of list) {
+        if (keys.includes(p.key)) mask |= p.mask;
+      }
+      return mask;
+    };
+    const mk = (base, len, addr, permKeys, seal = false, tag = true) => {
+      const enc = computeBoundsEncoding(state.fmtId, base, len, lv);
       let m = replaceBoundsBits(state.fmtId, inf.metaRaw, enc.boundsBits);
-      if (state.fmtId === 'rv64y') { m = setBits(m, f.AP.hi, f.AP.lo, BigInt(perms)); if (seal) m = setBits(m, f.OTYPE.hi, f.OTYPE.lo, OTYPES.rv64y.SENTRY); }
-      else if (state.fmtId === 'rv32y') { m = setBits(m, f.AP_M.hi, f.AP_M.lo, BigInt(perms)); if (seal) m = setBits(m, f.OTYPE.hi, f.OTYPE.lo, OTYPES.rv32y.SENTRY); }
-      else if (state.fmtId === 'cc128m') { m = setBits(m, f.ALL_PERMS.hi, f.ALL_PERMS.lo, BigInt(perms)); if (seal) m = setBits(m, f.OTYPE.hi, f.OTYPE.lo, OTYPES.cc128m.SENTRY); }
-      else { if (seal) m = setBits(m, f.OTYPE.hi, f.OTYPE.lo, OTYPES.cc128.SENTRY); if (state.cc128MemXor) m ^= CC128_MEM_XOR_MASK; }
+      m = setPerms(state.fmtId, m, addr, tag, lv, permMask(permKeys), state.fmtId !== 'cc128m').cap.metaRaw;
+      if (seal) {
+        m = setOtype(state.fmtId, m, addr, tag, lv, OTYPES[state.fmtId].SENTRY, false).cap.metaRaw;
+      }
+      if (state.fmtId === 'cc128' && state.cc128MemXor) m ^= CC128_MEM_XOR_MASK;
       return `${fmtHex(m, fmt.hexDigits)} ${fmtHex(addr, fmt.hexDigits)} tag=${tag ? 1 : 0}`;
     };
     const is32 = state.fmtId === 'rv32y';
     const isM = state.fmtId === 'cc128m';
+    const isV9 = state.fmtId === 'cc128';
+    const execPerms = isM ? ['R', 'X', 'LC', 'ML', 'Exec', 'G'] : (isV9 ? ['G', 'X', 'R', 'LC'] : ['R', 'X', 'C', 'LM', 'LG', 'G']);
+    const stackPerms = isM ? ['R', 'W', 'LC', 'SC', 'SL', 'ML', 'G'] : (isV9 ? ['G', 'R', 'W', 'LC', 'SC', 'SL'] : ['R', 'W', 'C', 'LM', 'LG', 'SL', 'G']);
+    const dataPerms = isM ? ['R', 'W', 'LC', 'SC', 'ML', 'G'] : (isV9 ? ['G', 'R', 'W', 'LC', 'SC'] : ['R', 'W', 'C', 'LM', 'G']);
     const lines = [
-      `${isM ? 'c30' : 'cra'}   ${mk(is32 ? 0x80000000n : 0x80001000n, 0x4000n, is32 ? 0x80000120n : 0x80001120n, isM ? 0x2c043 : (is32 ? 0x0a : 0x6d), true, true)}`,
-      `csp   ${mk(is32 ? 0x7fffe000n : 0x3fffffe000n, 0x2000n, is32 ? 0x7fffff00n : 0x3ffffffe80n, isM ? 0x37041 : (is32 ? 0x1e : 0xe7), false, true)}`,
-      `${isM ? 'c0' : 'ca0'}   ${mk(0x10000003n, 0x12345n, isM ? 0x4200000010000003n : 0x10000003n, isM ? 0x36041 : (is32 ? 0x05 : 0x06), false, true)}`,
+      `${isM ? 'c30' : 'cra'}   ${mk(is32 ? 0x80000000n : 0x80001000n, 0x4000n, is32 ? 0x80000120n : 0x80001120n, execPerms, true, true)}`,
+      `csp   ${mk(is32 ? 0x7fffe000n : 0x3fffffe000n, 0x2000n, is32 ? 0x7fffff00n : 0x3ffffffe80n, stackPerms, false, true)}`,
+      `${isM ? 'c0' : 'ca0'}   ${mk(0x10000003n, 0x12345n, isM ? 0x4200000010000003n : 0x10000003n, dataPerms, false, true)}`,
       `${isM ? 'c1' : 'ca1'}   ${fmtHex(0n, fmt.hexDigits)} ${fmtHex(0n, fmt.hexDigits)} tag=0`,
     ];
     document.getElementById('dump-input').value = lines.join('\n');
@@ -846,15 +879,7 @@ function wireBoundsRuler() {
   const svg = document.getElementById('rep-svg');
   if (!svg) return;
 
-  const setAddrPreservingTbi = (nextBoundsAddr) => {
-    const fmt = FORMATS[state.fmtId];
-    if (state.fmtId === 'cc128m') {
-      const tbi = state.addr & 0xff00000000000000n;
-      state.addr = tbi | (nextBoundsAddr & 0x00ffffffffffffffn);
-    } else {
-      state.addr = nextBoundsAddr & fmt.addrMask;
-    }
-  };
+  const setAddrPreservingTbi = applyBoundsAddr;
 
   const applyPointer = (e) => {
     if (!sliderAnchor) return;

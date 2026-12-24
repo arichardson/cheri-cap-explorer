@@ -5,18 +5,53 @@ import {
   formatCapText,
   parseCapHexInput,
 } from '../src/format.js';
-import { FORMATS, RVY_PERM_BITS } from '../src/formats.js';
+import {
+  CC128_MEM_XOR_MASK,
+  CC128_PERM_BITS,
+  CC128M_PERM_BITS,
+  FORMATS,
+  OTYPES,
+  RV32Y_AP_TABLE,
+  RVY_PERM_BITS,
+} from '../src/formats.js';
 import { buildPreset, parseInstruction, simulateInstruction } from '../src/sim.js';
 import {
+  andPerms,
+  boundsAddr,
   computeBoundsEncoding,
   decodeCapability,
   initWasm,
   isRepresentable,
+  legalizePerms,
   makeInfiniteCap,
-  setRvyPerms,
+  setAddr,
+  setBounds,
+  setLevel,
+  setMode,
+  setOtype,
+  setPerms,
+  setSwPerms,
 } from '../src/wasm.js';
 
 await initWasm();
+
+// 0. Embedded metadata hydrated from WASM binary
+{
+  for (const fmtId of ['rv64y', 'rv32y', 'cc128', 'cc128m']) {
+    assert.ok(FORMATS[fmtId], `FORMATS.${fmtId} hydrated`);
+    assert.ok(FORMATS[fmtId].metaMask > 0n);
+    assert.ok(FORMATS[fmtId].addrMask > 0n);
+    assert.ok(FORMATS[fmtId].ebtMask > 0n);
+    assert.ok(Object.keys(FORMATS[fmtId].fields).length >= 10);
+    assert.ok(OTYPES[fmtId] && OTYPES[fmtId].UNSEALED !== undefined && OTYPES[fmtId].SENTRY !== undefined);
+  }
+  assert.ok(RVY_PERM_BITS.R > 0 && RVY_PERM_BITS.LG > 0 && RVY_PERM_BITS.G > 0);
+  assert.ok(CC128_PERM_BITS.length >= 10);
+  assert.ok(CC128M_PERM_BITS.length >= 14);
+  assert.equal(RV32Y_AP_TABLE[0].length, 32);
+  assert.equal(RV32Y_AP_TABLE[1].length, 32);
+  assert.ok(CC128_MEM_XOR_MASK > 0n);
+}
 
 // 1. Infinite capabilities across all 4 formats
 for (const fmtId of ['rv64y', 'rv32y', 'cc128', 'cc128m']) {
@@ -55,8 +90,12 @@ for (const fmtId of ['rv64y', 'rv32y', 'cc128', 'cc128m']) {
 
   // Requesting R|LG without C must drop LG via C legalize_permissions
   const infLv1 = makeInfiniteCap('rv64y', 1);
-  const metaNoC = setRvyPerms('rv64y', infLv1.metaRaw, 0n, true, 1, RVY_PERM_BITS.R | RVY_PERM_BITS.LG);
-  const decNoC = decodeCapability('rv64y', metaNoC, 0n, true, { lvbits: 1 });
+  const legal = legalizePerms('rv64y', infLv1.metaRaw, 0n, true, 1, RVY_PERM_BITS.R | RVY_PERM_BITS.LG);
+  assert.equal(Boolean(legal & RVY_PERM_BITS.R), true);
+  assert.equal(Boolean(legal & RVY_PERM_BITS.LG), false);
+
+  const resNoC = setPerms('rv64y', infLv1.metaRaw, 0n, true, 1, RVY_PERM_BITS.R | RVY_PERM_BITS.LG);
+  const decNoC = resNoC.cap;
   assert.equal(decNoC.meta.perms.R, true);
   assert.equal(decNoC.meta.perms.C, false);
   assert.equal(decNoC.meta.perms.LG, false, 'LG must be dropped when C is absent');
@@ -67,16 +106,99 @@ for (const fmtId of ['rv64y', 'rv32y', 'cc128', 'cc128m']) {
   assert.equal(decIllegal.meta.permsValid, false, 'P=1 with X=0 is illegal');
 }
 
-// 4. Morello TBI flags & representability
+// 4. Unified WASM mutators across formats
 {
-  const heap = buildPreset('cc128m', 'unaligned', 1);
-  const dec = decodeCapability('cc128m', heap.metaRaw, heap.addr, heap.tag);
-  assert.equal(dec.meta.flags, 0x42, 'Morello TBI flags preserved in addr[63:56]');
-  assert.equal(dec.bounds.malformed, false);
-  assert.equal(isRepresentable('cc128m', dec.metaRaw, dec.addr, dec.addr + 0x100n), true);
+  // RV64Y: setAddr, setBounds (exact + rounded + monotonicity), andPerms, setSwPerms, setLevel, setMode, setOtype
+  const stackPreset = buildPreset('rv64y', 'stack', 1);
+  const moved = setAddr('rv64y', stackPreset.metaRaw, stackPreset.addr, true, 1, stackPreset.addr - 0x80n);
+  assert.equal(moved.cap.tag, true);
+  assert.equal(moved.cap.addr, stackPreset.addr - 0x80n);
+
+  const unrepMove = setAddr('rv64y', stackPreset.metaRaw, stackPreset.addr, true, 1, stackPreset.addr + 0x1000000n);
+  assert.equal(unrepMove.cap.tag, false, 'Unrepresentable setAddr clears tag');
+
+  const tight = setBounds('rv64y', moved.cap.metaRaw, moved.cap.addr, true, 1, 0x40n, true);
+  assert.equal(tight.exact, true);
+  assert.equal(tight.cap.tag, true);
+  assert.equal(tight.cap.bounds.length, 0x40n);
+
+  const rounded = setBounds('rv64y', moved.cap.metaRaw, moved.cap.addr + 3n, true, 1, 0x10000n, false);
+  assert.equal(rounded.exact, false);
+  assert.equal(rounded.cap.tag, false, 'Non-monotonic setBounds clears tag');
+
+  const masked = andPerms('rv64y', stackPreset.metaRaw, stackPreset.addr, true, 1, RVY_PERM_BITS.R | RVY_PERM_BITS.W);
+  assert.equal(masked.cap.meta.perms.R, true);
+  assert.equal(masked.cap.meta.perms.W, true);
+  assert.equal(masked.cap.meta.perms.C, false);
+
+  const withSw = setSwPerms('rv64y', masked.cap.metaRaw, stackPreset.addr, true, 1, 0xa);
+  assert.equal(withSw.cap.meta.sdp, 0xa);
+
+  const noGl = setLevel('rv64y', withSw.cap.metaRaw, stackPreset.addr, true, 1, 0);
+  assert.equal(noGl.cap.meta.gl, 0);
+
+  const sentry = buildPreset('rv64y', 'sentry', 1);
+  const intMode = setMode('rv64y', sentry.metaRaw, sentry.addr, true, 1, 1);
+  assert.equal(intMode.cap.meta.mode, 1);
+  const unsealed = setOtype('rv64y', intMode.cap.metaRaw, sentry.addr, true, 1, OTYPES.rv64y.UNSEALED, false);
+  assert.equal(unsealed.cap.meta.sealed, false);
+
+  // RV32Y: setPerms & setMode
+  const rv32Sentry = buildPreset('rv32y', 'sentry', 1);
+  const rv32Int = setMode('rv32y', rv32Sentry.metaRaw, rv32Sentry.addr, true, 1, 1);
+  assert.equal(rv32Int.cap.meta.mode, 1);
+
+  // CC128: setSwPerms & setOtype
+  const cc128Inf = makeInfiniteCap('cc128', 1);
+  const cc128Sw = setSwPerms('cc128', cc128Inf.metaRaw, 0x1000n, true, 1, 0x5);
+  assert.equal(cc128Sw.cap.meta.uperms, 0x5);
+  const cc128Sealed = setOtype('cc128', cc128Sw.cap.metaRaw, 0x1000n, true, 1, OTYPES.cc128.SENTRY, true);
+  assert.equal(cc128Sealed.cap.meta.sealed, true);
+
+  // Morello: TBI preserved in addr, stripped by boundsAddr, setBounds & setPerms work on mem polarity
+  const mHeap = buildPreset('cc128m', 'unaligned', 1);
+  const mBaddr = boundsAddr('cc128m', mHeap.addr);
+  assert.equal(mBaddr, mHeap.addr & 0x00ffffffffffffffn);
+  const mDec = decodeCapability('cc128m', mHeap.metaRaw, mHeap.addr, true);
+  assert.equal(mDec.meta.flags, 0x42, 'Morello TBI flags preserved in addr[63:56]');
+  assert.equal(mDec.bounds.malformed, false);
+  assert.equal(isRepresentable('cc128m', mDec.metaRaw, mDec.addr, mDec.addr + 0x100n), true);
+
+  const mNarrow = setBounds('cc128m', mDec.metaRaw, mDec.addr, true, 1, 0x80n, true);
+  assert.equal(mNarrow.cap.meta.flags, 0x42);
+  assert.equal(mNarrow.cap.bounds.length, 0x80n);
+
+  const mSw = setSwPerms('cc128m', mDec.metaRaw, mDec.addr, true, 1, 0x3);
+  assert.equal(mSw.cap.meta.perms.U0, true);
+  assert.equal(mSw.cap.meta.perms.U1, true);
+  assert.equal(mSw.cap.meta.perms.U2, false);
 }
 
-// 5. Unified hex parsing, textual cap formatting, and URL hash round-trip
+// 5. Representable range geometry R for v9/Morello (top-3-bits) and RVY (full W-bit)
+{
+  for (const fmtId of ['cc128', 'cc128m', 'rv64y']) {
+    const enc = computeBoundsEncoding(fmtId, 0x100020n, 0x20000n, 1);
+    const inf = makeInfiniteCap(fmtId, 1);
+    const meta = (inf.metaRaw & ~FORMATS[fmtId].ebtMask) | (enc.boundsBits & FORMATS[fmtId].ebtMask);
+    const cap = decodeCapability(fmtId, meta, 0x100020n, true);
+    assert.equal(cap.bounds.malformed, false);
+    assert.ok(cap.bounds.E > 0, `${fmtId} should use internal exponent`);
+    const width = fmtId === 'cc128m' ? 16 : 14;
+    if (fmtId === 'rv64y') {
+      const expectedR = (cap.bounds.B - (1n << BigInt(width - 2))) & ((1n << BigInt(width)) - 1n);
+      assert.equal(cap.bounds.R, expectedR, `${fmtId} R must match (B - 2^(W-2)) mod 2^W`);
+    } else {
+      const shift = BigInt(width - 3);
+      const B3 = (cap.bounds.B >> shift) & 7n;
+      const expectedR = ((B3 - 1n) & 7n) << shift;
+      assert.equal(cap.bounds.R, expectedR, `${fmtId} R must match ((B3 - 1) & 7) << (W - 3)`);
+    }
+    assert.ok(cap.bounds.repMax > cap.bounds.repMin);
+    assert.ok(cap.bounds.base >= cap.bounds.repMin && cap.bounds.top <= cap.bounds.repMax);
+  }
+}
+
+// 6. Unified hex parsing, textual cap formatting, and URL hash round-trip
 {
   const parsedSep = parseCapHexInput('0xf00da80009018402_0000000080001120', FORMATS.rv64y);
   assert.deepEqual(parsedSep, { hi: 0xf00da80009018402n, lo: 0x0000000080001120n });
@@ -105,7 +227,7 @@ for (const fmtId of ['rv64y', 'rv32y', 'cc128', 'cc128m']) {
   assert.equal(decodeStateHash('#fmt=invalid&hi=0&lo=0', ['rv64y']), null);
 }
 
-// 6. Assembly instruction parser & CLRTAG simulation
+// 7. Assembly instruction parser & CLRTAG simulation
 {
   assert.deepEqual(parseInstruction('caddi ca0, ca0, 0x100', 'rv64y'), {
     ok: true, op: 'CADDI', params: { imm: 0x100n }, cmd: 'caddi ca0, ca0, 0x100',

@@ -23,7 +23,16 @@ import {
   getBitFields,
   getHexFieldMap,
 } from './formats.js';
-import { computeBoundsEncoding, decodeCapability, setRvyPerms } from './wasm.js';
+import {
+  computeBoundsEncoding,
+  decodeCapability,
+  legalizePerms,
+  setLevel,
+  setMode,
+  setOtype,
+  setPerms,
+  setSwPerms,
+} from './wasm.js';
 
 export function renderRegBar(cap, state) {
   const fmt = FORMATS[state.fmtId];
@@ -563,12 +572,11 @@ export function renderRepDiagram(cap, state, sliderAnchor) {
   svg.innerHTML = parts.join('');
 }
 
-function rvyDepNote(key, perms) {
-  if (key === 'C' && !perms.R && !perms.W) return 'requires R or W';
-  if ((key === 'LM' || key === 'LG') && (!perms.C || !perms.R)) return 'requires C + R';
-  if (key === 'SL' && (!perms.C || !perms.W)) return 'requires C + W';
-  if (key === 'ASR' && !perms.X) return 'requires X';
-  return '';
+function rvyPermUnmet(cap, key, lv) {
+  const bit = RVY_PERM_BITS[key];
+  const req = cap.meta.hwperms | (lv && cap.meta.gl ? RVY_PERM_BITS.G : 0) | bit;
+  const legal = legalizePerms(cap.fmtId, cap.metaRaw, cap.addr, cap.tag, lv, req);
+  return (legal & bit) === 0;
 }
 
 export function renderInspector(cap, state, onChange) {
@@ -698,18 +706,27 @@ export function renderInspector(cap, state, onChange) {
   ].join('');
 
   document.getElementById('math-mode-btn')?.addEventListener('click', () => {
+    const lv = state.lvbits ? 1 : 0;
     if (state.fmtId === 'rv64y') state.metaRaw ^= (1n << BigInt(f.MODE.lo));
-    else if (state.fmtId === 'rv32y') { if (cap.meta.perms.X) state.metaRaw ^= (1n << BigInt(f.MODE.lo)); }
-    else if (state.fmtId === 'cc128m') state.metaRaw ^= (1n << BigInt(f.ALL_PERMS.lo + 1));
-    else state.metaRaw ^= (1n << BigInt(f.FLAGS.lo));
+    else if (state.fmtId === 'rv32y') {
+      if (cap.meta.perms.X) state.metaRaw = setMode('rv32y', state.metaRaw, state.addr, state.tag, lv, cap.meta.mode ? 0 : 1).cap.metaRaw;
+    } else if (state.fmtId === 'cc128m') {
+      state.metaRaw = setMode('cc128m', state.metaRaw, state.addr, state.tag, lv, cap.meta.mode ? 0 : 1).cap.metaRaw;
+    } else {
+      state.metaRaw = setMode('cc128', state.metaRaw, state.addr, state.tag, lv, cap.meta.mode ? 0 : 1).cap.metaRaw;
+    }
     onChange();
   });
   document.getElementById('math-type-btn')?.addEventListener('click', () => {
-    state.metaRaw ^= (1n << BigInt(f.OTYPE.lo));
+    const lv = state.lvbits ? 1 : 0;
+    const ot = OTYPES[state.fmtId];
+    const nextOt = cap.meta.sealed ? ot.UNSEALED : ot.SENTRY;
+    state.metaRaw = setOtype(state.fmtId, state.metaRaw, state.addr, state.tag, lv, nextOt, false).cap.metaRaw;
     onChange();
   });
   document.getElementById('math-type-sel')?.addEventListener('change', e => {
-    state.metaRaw = setBits(state.metaRaw, f.OTYPE.hi, f.OTYPE.lo, BigInt(e.target.value));
+    const lv = state.lvbits ? 1 : 0;
+    state.metaRaw = setOtype(state.fmtId, state.metaRaw, state.addr, state.tag, lv, Number(e.target.value), false).cap.metaRaw;
     onChange();
   });
 
@@ -747,10 +764,10 @@ export function renderInspector(cap, state, onChange) {
 
     const chips = permOrder.map(k => {
       const on = Boolean(cap.meta.perms[k]);
-      const dep = !on ? rvyDepNote(k, cap.meta.perms) : '';
+      const depUnmet = !on && rvyPermUnmet(cap, k, lv);
       const info = permMeta[k];
       const descTxt = `${k} — ${info.desc}`;
-      return `<button type="button" class="perm-chip ${dep ? 'perm-dep-unmet' : ''}" data-perm-key="${k}" aria-pressed="${on ? 'true' : 'false'}" data-desc="${escapeHtml(descTxt)}" title="${escapeHtml(descTxt)}">${k}</button>`;
+      return `<button type="button" class="perm-chip ${depUnmet ? 'perm-dep-unmet' : ''}" data-perm-key="${k}" aria-pressed="${on ? 'true' : 'false'}" data-desc="${escapeHtml(descTxt)}" title="${escapeHtml(descTxt)}">${k}</button>`;
     }).join('');
 
     const glChip = lv
@@ -787,8 +804,8 @@ export function renderInspector(cap, state, onChange) {
     permsEl.innerHTML = `${alertHtml}<div class="perm-chip-row">${chips}${glChip}${sdpInput}</div>${auxHtml}<div id="perm-hint" class="perm-hint"></div>`;
 
     const defaultHint = lv
-      ? 'Deps: C needs R/W · LM, LG need C+R · SL needs C+W · ASR needs X'
-      : 'lvbits=0: LG, SL, G reserved · C needs R/W · LM needs C+R · ASR needs X';
+      ? 'Dashed chips require prerequisite permissions (checked via C legalize_permissions)'
+      : 'lvbits=0: LG, SL, G reserved · dashed chips require prerequisite permissions';
     bindPermHint(defaultHint);
 
     permsEl.querySelectorAll('.perm-chip[data-perm-key]').forEach(btn => {
@@ -806,13 +823,13 @@ export function renderInspector(cap, state, onChange) {
         } else {
           req &= ~RVY_PERM_BITS[k];
         }
-        state.metaRaw = setRvyPerms(state.fmtId, state.metaRaw, state.addr, state.tag, lv, req);
+        state.metaRaw = setPerms(state.fmtId, state.metaRaw, state.addr, state.tag, lv, req, true).cap.metaRaw;
         onChange();
       });
     });
 
     document.getElementById('rvy-gl-chip')?.addEventListener('click', () => {
-      state.metaRaw = setBits(state.metaRaw, f.LEVEL.hi, f.LEVEL.lo, cap.meta.gl ? 0n : 1n);
+      state.metaRaw = setLevel(state.fmtId, state.metaRaw, state.addr, state.tag, lv, cap.meta.gl ? 0 : 1).cap.metaRaw;
       onChange();
     });
 
@@ -820,8 +837,7 @@ export function renderInspector(cap, state, onChange) {
       const parsed = parseNumInput(e.target.value);
       e.target.toggleAttribute('aria-invalid', parsed === null);
       if (parsed === null) return;
-      const mask = is64 ? 0xfn : 0x3n;
-      state.metaRaw = setBits(state.metaRaw, f.SDP.hi, f.SDP.lo, parsed & mask);
+      state.metaRaw = setSwPerms(state.fmtId, state.metaRaw, state.addr, state.tag, lv, Number(parsed & BigInt(FORMATS[state.fmtId].upermsAll))).cap.metaRaw;
       onChange();
     });
 
@@ -833,7 +849,7 @@ export function renderInspector(cap, state, onChange) {
     document.getElementById('perm-encoding-badge').textContent = `PERMS=0x${cap.meta.permsMask.toString(16).padStart(5, '0')} OT=0x${cap.meta.otype.toString(16)} TBI=0x${cap.meta.flags.toString(16).padStart(2, '0')}`;
     const chipHtml = (p) => {
       const on = Boolean(cap.meta.perms[p.key]);
-      return `<button type="button" class="perm-chip" data-perm-key="${p.key}" data-bit="${p.bit}" aria-pressed="${on ? 'true' : 'false'}" data-desc="${escapeHtml(`${p.key} — ${p.name} (bit ${p.bit})`)}" title="${escapeHtml(p.name)}">${p.key}</button>`;
+      return `<button type="button" class="perm-chip" data-perm-key="${p.key}" data-mask="${p.mask}" aria-pressed="${on ? 'true' : 'false'}" data-desc="${escapeHtml(`${p.key} — ${p.name} (bit ${p.bit})`)}" title="${escapeHtml(p.name)}">${p.key}</button>`;
     };
     const hw = CC128M_PERM_BITS.filter(p => !p.key.startsWith('U') && p.key !== 'Exec' && p.key !== 'G');
     const usr = CC128M_PERM_BITS.filter(p => p.key.startsWith('U'));
@@ -854,11 +870,12 @@ export function renderInspector(cap, state, onChange) {
       <div id="perm-hint" class="perm-hint"></div>`;
     bindPermHint('Hover a permission chip for its Morello bit name');
 
-    permsEl.querySelectorAll('.perm-chip[data-bit]').forEach(btn => {
+    permsEl.querySelectorAll('.perm-chip[data-mask]').forEach(btn => {
       btn.addEventListener('click', () => {
-        const bit = f.ALL_PERMS.lo + Number(btn.dataset.bit);
+        const mask = Number(btn.dataset.mask);
         const on = btn.getAttribute('aria-pressed') === 'true';
-        state.metaRaw = setBits(state.metaRaw, bit, bit, on ? 0n : 1n);
+        const next = on ? (cap.meta.permsMask & ~mask) : (cap.meta.permsMask | mask);
+        state.metaRaw = setPerms('cc128m', state.metaRaw, state.addr, state.tag, 1, next, false).cap.metaRaw;
         onChange();
       });
     });
@@ -876,7 +893,7 @@ export function renderInspector(cap, state, onChange) {
       <div class="perm-chip-row">
         ${CC128_PERM_BITS.map(p => {
           const on = Boolean(cap.meta.perms[p.key]);
-          return `<button type="button" class="perm-chip" data-perm-key="${p.key}" data-bit="${p.bit}" aria-pressed="${on ? 'true' : 'false'}" data-desc="${escapeHtml(`${p.key} — ${p.name} (bit ${p.bit})`)}" title="${escapeHtml(p.name)}">${p.key}</button>`;
+          return `<button type="button" class="perm-chip" data-perm-key="${p.key}" data-mask="${p.mask}" aria-pressed="${on ? 'true' : 'false'}" data-desc="${escapeHtml(`${p.key} — ${p.name} (bit ${p.bit})`)}" title="${escapeHtml(p.name)}">${p.key}</button>`;
         }).join('')}
         <label class="perm-inline-field" for="cc128-up-input">
           <span>U</span>
@@ -886,11 +903,12 @@ export function renderInspector(cap, state, onChange) {
       <div id="perm-hint" class="perm-hint"></div>`;
     bindPermHint('Hover a permission chip for its CHERI-128 bit name');
 
-    permsEl.querySelectorAll('.perm-chip[data-bit]').forEach(btn => {
+    permsEl.querySelectorAll('.perm-chip[data-mask]').forEach(btn => {
       btn.addEventListener('click', () => {
-        const bit = f.HWPERMS.lo + Number(btn.dataset.bit);
+        const mask = Number(btn.dataset.mask);
         const on = btn.getAttribute('aria-pressed') === 'true';
-        state.metaRaw = setBits(state.metaRaw, bit, bit, on ? 0n : 1n);
+        const next = on ? (cap.meta.hwperms & ~mask) : (cap.meta.hwperms | mask);
+        state.metaRaw = setPerms('cc128', state.metaRaw, state.addr, state.tag, 1, next, true).cap.metaRaw;
         onChange();
       });
     });
@@ -898,7 +916,7 @@ export function renderInspector(cap, state, onChange) {
       const parsed = parseNumInput(e.target.value);
       e.target.toggleAttribute('aria-invalid', parsed === null);
       if (parsed === null) return;
-      state.metaRaw = setBits(state.metaRaw, f.UPERMS.hi, f.UPERMS.lo, parsed & 0xfn);
+      state.metaRaw = setSwPerms('cc128', state.metaRaw, state.addr, state.tag, 1, Number(parsed & BigInt(FORMATS.cc128.upermsAll))).cap.metaRaw;
       onChange();
     });
   }
