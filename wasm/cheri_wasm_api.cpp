@@ -683,16 +683,96 @@ template <typename CC> static void write_format_common(JsonWriter& j) {
     J.ch(':');                                                                                                         \
     J.u64(static_cast<uint64_t>(PREFIX##_##Name));
 
+#define WASM_RVY_PERMS(ITEM, ...)                                                                                      \
+    ITEM(PERM_WRITE, __VA_ARGS__)                                                                                      \
+    ITEM(PERM_LOAD_MUTABLE, __VA_ARGS__)                                                                               \
+    ITEM(PERM_ELEVATE_LEVEL, __VA_ARGS__)                                                                              \
+    ITEM(PERM_STORE_LEVEL, __VA_ARGS__)                                                                                \
+    ITEM(PERM_LEVEL, __VA_ARGS__)                                                                                      \
+    ITEM(PERM_CAPABILITY, __VA_ARGS__)                                                                                 \
+    ITEM(PERM_ACCESS_SYS_REGS, __VA_ARGS__)                                                                            \
+    ITEM(PERM_EXECUTE, __VA_ARGS__)                                                                                    \
+    ITEM(PERM_READ, __VA_ARGS__)
+
+#define WASM_CC128R_PERMS WASM_RVY_PERMS
+#define WASM_CC64R_PERMS WASM_RVY_PERMS
+
+#define WASM_CC128_PERMS(ITEM, ...)                                                                                    \
+    ITEM(PERM_GLOBAL, __VA_ARGS__)                                                                                     \
+    ITEM(PERM_EXECUTE, __VA_ARGS__)                                                                                    \
+    ITEM(PERM_LOAD, __VA_ARGS__)                                                                                       \
+    ITEM(PERM_STORE, __VA_ARGS__)                                                                                      \
+    ITEM(PERM_LOAD_CAP, __VA_ARGS__)                                                                                   \
+    ITEM(PERM_STORE_CAP, __VA_ARGS__)                                                                                  \
+    ITEM(PERM_STORE_LOCAL, __VA_ARGS__)                                                                                \
+    ITEM(PERM_SEAL, __VA_ARGS__)                                                                                       \
+    ITEM(PERM_CINVOKE, __VA_ARGS__)                                                                                    \
+    ITEM(PERM_UNSEAL, __VA_ARGS__)                                                                                     \
+    ITEM(PERM_ACCESS_SYS_REGS, __VA_ARGS__)                                                                            \
+    ITEM(PERM_SETCID, __VA_ARGS__)
+
+#define WASM_CC128M_PERMS(ITEM, ...)                                                                                   \
+    ITEM(PERM_GLOBAL, __VA_ARGS__)                                                                                     \
+    ITEM(PERM_EXECUTIVE, __VA_ARGS__)                                                                                  \
+    ITEM(PERM_MUTABLE_LOAD, __VA_ARGS__)                                                                               \
+    ITEM(PERM_SETCID, __VA_ARGS__)                                                                                     \
+    ITEM(PERM_BRANCH_SEALED_PAIR, __VA_ARGS__)                                                                         \
+    ITEM(PERM_SYSTEM, __VA_ARGS__)                                                                                     \
+    ITEM(PERM_UNSEAL, __VA_ARGS__)                                                                                     \
+    ITEM(PERM_SEAL, __VA_ARGS__)                                                                                       \
+    ITEM(PERM_STORE_LOCAL, __VA_ARGS__)                                                                                \
+    ITEM(PERM_STORE_CAP, __VA_ARGS__)                                                                                  \
+    ITEM(PERM_LOAD_CAP, __VA_ARGS__)                                                                                   \
+    ITEM(PERM_EXECUTE, __VA_ARGS__)                                                                                    \
+    ITEM(PERM_STORE, __VA_ARGS__)                                                                                      \
+    ITEM(PERM_LOAD, __VA_ARGS__)
+
+#define WASM_CC128R_FIELDS(ITEM, ...)                                                                                  \
+    ITEM(SDP, __VA_ARGS__) ITEM(RESERVED1, __VA_ARGS__) ITEM(AP_M, __VA_ARGS__) ITEM(AP, __VA_ARGS__)                  \
+    ITEM(MODE, __VA_ARGS__) ITEM(LEVEL, __VA_ARGS__) ITEM(RESERVED0, __VA_ARGS__) ITEM(OTYPE, __VA_ARGS__)             \
+    ITEM(EBT, __VA_ARGS__) ITEM(EXPONENT_FORMAT, __VA_ARGS__) ITEM(EXP_ZERO_TOP, __VA_ARGS__)                          \
+    ITEM(EXP_ZERO_BOTTOM, __VA_ARGS__) ITEM(EXP_NONZERO_TOP, __VA_ARGS__) ITEM(EXPONENT_HIGH_PART, __VA_ARGS__)       \
+    ITEM(EXP_NONZERO_BOTTOM, __VA_ARGS__) ITEM(EXPONENT_LOW_PART, __VA_ARGS__)
+
+#define WASM_CC64R_FIELDS(ITEM, ...)                                                                                   \
+    ITEM(SDP, __VA_ARGS__) ITEM(AP_M, __VA_ARGS__) ITEM(MODE, __VA_ARGS__) ITEM(LEVEL, __VA_ARGS__)                    \
+    ITEM(RESERVED1, __VA_ARGS__) ITEM(RESERVED0, __VA_ARGS__) ITEM(OTYPE, __VA_ARGS__) ITEM(EBT, __VA_ARGS__)          \
+    ITEM(EXPONENT_FORMAT, __VA_ARGS__) ITEM(LEN_MSB, __VA_ARGS__) ITEM(EXP_ZERO_TOP, __VA_ARGS__)                      \
+    ITEM(EXP_ZERO_BOTTOM, __VA_ARGS__) ITEM(EXP_NONZERO_TOP, __VA_ARGS__) ITEM(EXPONENT_HIGH_PART, __VA_ARGS__)       \
+    ITEM(EXP_NONZERO_BOTTOM, __VA_ARGS__) ITEM(EXPONENT_LOW_PART, __VA_ARGS__)
+
+#define WASM_CC128_FIELDS(ITEM, ...)                                                                                   \
+    ITEM(UPERMS, __VA_ARGS__) ITEM(HWPERMS, __VA_ARGS__) ITEM(RESERVED, __VA_ARGS__) ITEM(FLAGS, __VA_ARGS__)          \
+    ITEM(OTYPE, __VA_ARGS__) ITEM(EBT, __VA_ARGS__) ITEM(INTERNAL_EXPONENT, __VA_ARGS__)                               \
+    ITEM(EXP_ZERO_TOP, __VA_ARGS__) ITEM(EXP_ZERO_BOTTOM, __VA_ARGS__) ITEM(EXP_NONZERO_TOP, __VA_ARGS__)              \
+    ITEM(EXPONENT_HIGH_PART, __VA_ARGS__) ITEM(EXP_NONZERO_BOTTOM, __VA_ARGS__) ITEM(EXPONENT_LOW_PART, __VA_ARGS__)
+
+#define WASM_CC128M_FIELDS(ITEM, ...)                                                                                  \
+    ITEM(ALL_PERMS, __VA_ARGS__) ITEM(UPERMS, __VA_ARGS__) ITEM(OTYPE, __VA_ARGS__) ITEM(EBT, __VA_ARGS__)             \
+    ITEM(EXPONENT_ZERO, __VA_ARGS__) ITEM(EXP_ZERO_TOP, __VA_ARGS__) ITEM(EXP_ZERO_BOTTOM, __VA_ARGS__)                \
+    ITEM(EXP_NONZERO_TOP, __VA_ARGS__) ITEM(EXPONENT_HIGH_PART, __VA_ARGS__) ITEM(EXP_NONZERO_BOTTOM, __VA_ARGS__)     \
+    ITEM(EXPONENT_LOW_PART, __VA_ARGS__)
+
+#define OR_PERM_ITEM(Name, PREFIX) static_cast<uint64_t>(PREFIX##_##Name) |
+#define CHECK_PERMS_MATCH(CC, PREFIX)                                                                                  \
+    static_assert((WASM_##PREFIX##_PERMS(OR_PERM_ITEM, PREFIX) 0ULL) == static_cast<uint64_t>(CC::PERMS_ALL),          \
+                  "WASM_" #PREFIX "_PERMS must match " #CC "::PERMS_ALL")
+
+CHECK_PERMS_MATCH(CompressedCap128r, CC128R);
+CHECK_PERMS_MATCH(CompressedCap64r, CC64R);
+CHECK_PERMS_MATCH(CompressedCap128, CC128);
+CHECK_PERMS_MATCH(CompressedCap128m, CC128M);
+
 #define EMIT_FORMAT_JSON(CC, PREFIX)                                                                                   \
     do {                                                                                                               \
         write_format_common<CC>(j);                                                                                    \
         j.str(",\"fields\":{");                                                                                        \
         bool first_f = true;                                                                                           \
-        PREFIX##_LS_FIELDS(EMIT_FIELD_ITEM, PREFIX, j, first_f)                                                        \
+        WASM_##PREFIX##_FIELDS(EMIT_FIELD_ITEM, PREFIX, j, first_f)                                                    \
         j.ch('}');                                                                                                     \
         j.str(",\"perms\":[");                                                                                         \
         bool first_p = true;                                                                                           \
-        PREFIX##_LS_PERMS(EMIT_PERM_ITEM, PREFIX, j, first_p)                                                          \
+        WASM_##PREFIX##_PERMS(EMIT_PERM_ITEM, PREFIX, j, first_p)                                                      \
         j.ch(']');                                                                                                     \
         j.str(",\"otypes\":{");                                                                                        \
         bool first_o = true;                                                                                           \
