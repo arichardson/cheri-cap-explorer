@@ -9,14 +9,6 @@ import {
   parseNumInput,
 } from './format.js';
 import {
-  CC128_MEM_XOR_MASK,
-  CC128_PERM_BITS,
-  CC128M_PERM_BITS,
-  FORMATS,
-  OTYPES,
-  RVY_PERM_BITS,
-} from './formats.js';
-import {
   getRulerLayout,
   renderBatchDump,
   renderBitRibbon,
@@ -36,11 +28,15 @@ import {
   simulateInstruction,
 } from './sim.js';
 import {
+  CC128_MEM_XOR_MASK,
+  FORMATS,
+  OTYPES,
   boundsAddr,
   computeBoundsEncoding,
   decodeCapability,
   initWasm,
   makeInfiniteCap,
+  permMask,
   replaceBoundsBits,
   setOtype,
   setPerms,
@@ -273,12 +269,7 @@ function applyPreset(name) {
 
 function applyBoundsAddr(nextBoundsAddr) {
   const fmt = FORMATS[state.fmtId];
-  if (state.fmtId === 'cc128m') {
-    const tbi = state.addr ^ boundsAddr('cc128m', state.addr);
-    state.addr = tbi | (nextBoundsAddr & 0x00ffffffffffffffn);
-  } else {
-    state.addr = nextBoundsAddr & fmt.addrMask;
-  }
+  state.addr = ((state.addr & ~fmt.cursorMask) | (nextBoundsAddr & fmt.cursorMask)) & fmt.addrMask;
 }
 
 function stepAddrByGranule(dir, mult = 1n) {
@@ -644,26 +635,10 @@ function wireControls() {
     const inf = makeInfiniteCap(state.fmtId, state.lvbits);
     const fmt = FORMATS[state.fmtId];
     const lv = state.lvbits ? 1 : 0;
-    const permMask = (keys) => {
-      if (state.fmtId === 'rv64y' || state.fmtId === 'rv32y') {
-        let mask = 0;
-        for (const k of keys) {
-          if (!lv && (k === 'LG' || k === 'SL' || k === 'G')) continue;
-          mask |= RVY_PERM_BITS[k] || 0;
-        }
-        return mask;
-      }
-      const list = state.fmtId === 'cc128m' ? CC128M_PERM_BITS : CC128_PERM_BITS;
-      let mask = 0;
-      for (const p of list) {
-        if (keys.includes(p.key)) mask |= p.mask;
-      }
-      return mask;
-    };
     const mk = (base, len, addr, permKeys, seal = false, tag = true) => {
       const enc = computeBoundsEncoding(state.fmtId, base, len, lv);
       let m = replaceBoundsBits(state.fmtId, inf.metaRaw, enc.boundsBits);
-      m = setPerms(state.fmtId, m, addr, tag, lv, permMask(permKeys), state.fmtId !== 'cc128m').cap.metaRaw;
+      m = setPerms(state.fmtId, m, addr, tag, lv, permMask(state.fmtId, permKeys, lv), state.fmtId !== 'cc128m').cap.metaRaw;
       if (seal) {
         m = setOtype(state.fmtId, m, addr, tag, lv, OTYPES[state.fmtId].SENTRY, false).cap.metaRaw;
       }
@@ -676,10 +651,11 @@ function wireControls() {
     const execPerms = isM ? ['R', 'X', 'LC', 'ML', 'Exec', 'G'] : (isV9 ? ['G', 'X', 'R', 'LC'] : ['R', 'X', 'C', 'LM', 'LG', 'G']);
     const stackPerms = isM ? ['R', 'W', 'LC', 'SC', 'SL', 'ML', 'G'] : (isV9 ? ['G', 'R', 'W', 'LC', 'SC', 'SL'] : ['R', 'W', 'C', 'LM', 'LG', 'SL', 'G']);
     const dataPerms = isM ? ['R', 'W', 'LC', 'SC', 'ML', 'G'] : (isV9 ? ['G', 'R', 'W', 'LC', 'SC'] : ['R', 'W', 'C', 'LM', 'G']);
+    const dataAddr = fmt.flagBits ? ((0x42n << BigInt(fmt.xlen - fmt.flagBits)) | 0x10000003n) : 0x10000003n;
     const lines = [
       `${isM ? 'c30' : 'cra'}   ${mk(is32 ? 0x80000000n : 0x80001000n, 0x4000n, is32 ? 0x80000120n : 0x80001120n, execPerms, true, true)}`,
       `csp   ${mk(is32 ? 0x7fffe000n : 0x3fffffe000n, 0x2000n, is32 ? 0x7fffff00n : 0x3ffffffe80n, stackPerms, false, true)}`,
-      `${isM ? 'c0' : 'ca0'}   ${mk(0x10000003n, 0x12345n, isM ? 0x4200000010000003n : 0x10000003n, dataPerms, false, true)}`,
+      `${isM ? 'c0' : 'ca0'}   ${mk(0x10000003n, 0x12345n, dataAddr, dataPerms, false, true)}`,
       `${isM ? 'c1' : 'ca1'}   ${fmtHex(0n, fmt.hexDigits)} ${fmtHex(0n, fmt.hexDigits)} tag=0`,
     ];
     document.getElementById('dump-input').value = lines.join('\n');

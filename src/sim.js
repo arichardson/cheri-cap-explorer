@@ -8,14 +8,13 @@ import {
   FORMATS,
   OTYPES,
   RVY_PERM_BITS,
-  decodeRv32yApM,
-} from './formats.js';
-import {
   STATUS,
   andPerms,
   computeBoundsEncoding,
   decodeCapability,
+  decodeRv32yApM,
   makeInfiniteCap,
+  permMask,
   replaceBoundsBits,
   setAddr,
   setBounds,
@@ -24,26 +23,8 @@ import {
   setPerms,
 } from './wasm.js';
 
-function maskFromKeys(list, keys) {
-  let mask = 0;
-  for (const p of list) {
-    if (keys.includes(p.key)) mask |= p.mask;
-  }
-  return mask;
-}
-
-function rvyMask(keys, lvbits) {
-  let mask = 0;
-  for (const k of keys) {
-    if (!lvbits && (k === 'LG' || k === 'SL' || k === 'G')) continue;
-    mask |= RVY_PERM_BITS[k] || 0;
-  }
-  return mask;
-}
-
 export function buildPreset(fmtId, name, lvbits = 1) {
   const fmt = FORMATS[fmtId];
-  const f = fmt.fields;
   const lv = lvbits ? 1 : 0;
   const inf = makeInfiniteCap(fmtId, lv);
 
@@ -54,12 +35,12 @@ export function buildPreset(fmtId, name, lvbits = 1) {
     return { metaRaw: fmt.nullMeta, addr: 0n, tag: false };
   }
 
-  const withBoundsAndPerms = (base, len, addr, permMask, otype = null) => {
+  const withBoundsAndPerms = (base, len, addr, perms, otype = null) => {
     const enc = computeBoundsEncoding(fmtId, base, len, lv);
     let m = replaceBoundsBits(fmtId, inf.metaRaw, enc.boundsBits);
-    if (permMask !== null) {
+    if (perms !== null) {
       const preserveSw = fmtId !== 'cc128m';
-      m = setPerms(fmtId, m, addr, true, lv, permMask, preserveSw).cap.metaRaw;
+      m = setPerms(fmtId, m, addr, true, lv, perms, preserveSw).cap.metaRaw;
     }
     if (otype !== null) {
       m = setOtype(fmtId, m, addr, true, lv, otype, false).cap.metaRaw;
@@ -69,23 +50,19 @@ export function buildPreset(fmtId, name, lvbits = 1) {
 
   if (name === 'stack') {
     const base = fmtId === 'rv32y' ? 0x7fffe000n : 0x0000003fffffe000n;
-    const permMask = (fmtId === 'rv64y' || fmtId === 'rv32y')
-      ? rvyMask(['R', 'W', 'C', 'LM', 'LG', 'SL', 'G'], lv)
-      : (fmtId === 'cc128m'
-        ? maskFromKeys(CC128M_PERM_BITS, ['R', 'W', 'LC', 'SC', 'SL', 'ML', 'G'])
-        : maskFromKeys(CC128_PERM_BITS, ['G', 'R', 'W', 'LC', 'SC', 'SL']));
-    return withBoundsAndPerms(base, 0x1000n, base + 0xf80n, permMask);
+    const keys = (fmtId === 'rv64y' || fmtId === 'rv32y')
+      ? ['R', 'W', 'C', 'LM', 'LG', 'SL', 'G']
+      : (fmtId === 'cc128m' ? ['R', 'W', 'LC', 'SC', 'SL', 'ML', 'G'] : ['G', 'R', 'W', 'LC', 'SC', 'SL']);
+    return withBoundsAndPerms(base, 0x1000n, base + 0xf80n, permMask(fmtId, keys, lv));
   }
   if (name === 'unaligned') {
     const base = fmtId === 'rv32y' ? 0x10000003n : 0x0000000010000003n;
     const len = fmtId === 'rv32y' ? 0x5555n : 0x12345n;
-    const permMask = (fmtId === 'rv64y' || fmtId === 'rv32y')
-      ? rvyMask(['R', 'W', 'C', 'LM', 'G'], lv)
-      : (fmtId === 'cc128m'
-        ? maskFromKeys(CC128M_PERM_BITS, ['R', 'W', 'LC', 'SC', 'ML', 'G'])
-        : null);
-    const addr = fmtId === 'cc128m' ? (0x4200000000000000n | base) : base;
-    return withBoundsAndPerms(base, len, addr, permMask);
+    const perms = (fmtId === 'rv64y' || fmtId === 'rv32y')
+      ? permMask(fmtId, ['R', 'W', 'C', 'LM', 'G'], lv)
+      : (fmtId === 'cc128m' ? permMask(fmtId, ['R', 'W', 'LC', 'SC', 'ML', 'G'], lv) : null);
+    const addr = fmt.flagBits ? ((0x42n << BigInt(fmt.xlen - fmt.flagBits)) | base) : base;
+    return withBoundsAndPerms(base, len, addr, perms);
   }
   if (name === 'oob') {
     const base = fmtId === 'rv32y' ? 0x20000000n : 0x0000000080000000n;
@@ -94,12 +71,10 @@ export function buildPreset(fmtId, name, lvbits = 1) {
   }
   if (name === 'sentry') {
     const base = fmtId === 'rv32y' ? 0x80000000n : 0x0000000080001000n;
-    const permMask = (fmtId === 'rv64y' || fmtId === 'rv32y')
-      ? rvyMask(['R', 'X', 'C', 'LM', 'LG', 'G'], lv)
-      : (fmtId === 'cc128m'
-        ? maskFromKeys(CC128M_PERM_BITS, ['R', 'X', 'LC', 'ML', 'Exec', 'G'])
-        : maskFromKeys(CC128_PERM_BITS, ['G', 'X', 'R', 'LC']));
-    const res = withBoundsAndPerms(base, 0x4000n, base + 0x40n, permMask, OTYPES[fmtId].SENTRY);
+    const keys = (fmtId === 'rv64y' || fmtId === 'rv32y')
+      ? ['R', 'X', 'C', 'LM', 'LG', 'G']
+      : (fmtId === 'cc128m' ? ['R', 'X', 'LC', 'ML', 'Exec', 'G'] : ['G', 'X', 'R', 'LC']);
+    const res = withBoundsAndPerms(base, 0x4000n, base + 0x40n, permMask(fmtId, keys, lv), OTYPES[fmtId].SENTRY);
     if (fmtId === 'rv64y' || fmtId === 'rv32y') {
       res.metaRaw = setMode(fmtId, res.metaRaw, res.addr, true, lv, 0).cap.metaRaw;
     }
@@ -107,21 +82,7 @@ export function buildPreset(fmtId, name, lvbits = 1) {
   }
 
   // malformed
-  const setBits = (v, hi, lo, fv) => {
-    const w = BigInt(hi - lo + 1);
-    const mask = ((1n << w) - 1n) << BigInt(lo);
-    return (v & ~mask) | ((BigInt(fv) << BigInt(lo)) & mask);
-  };
-  let metaRaw;
-  if (fmtId === 'rv64y' || fmtId === 'rv32y') {
-    metaRaw = 0x10n;
-  } else if (fmtId === 'cc128m') {
-    const enc55 = 55n ^ 0x3fn;
-    metaRaw = setBits(setBits(0n, f.TE.hi, f.TE.lo, enc55 >> 3n), f.BE.hi, f.BE.lo, enc55 & 7n);
-  } else {
-    metaRaw = setBits(setBits(setBits(0n, f.IE.hi, f.IE.lo, 1n), f.TE.hi, f.TE.lo, 6n), f.BE.hi, f.BE.lo, 4n) | 0x20n;
-  }
-  return { metaRaw, addr: 0x1000n, tag: false };
+  return { metaRaw: fmt.malformedMeta, addr: 0x1000n, tag: false };
 }
 
 function statusDetagReason(status, cap, next, fmt) {

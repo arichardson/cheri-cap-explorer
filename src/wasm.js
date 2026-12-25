@@ -101,8 +101,11 @@ function hydrateMetadata(ex) {
       maxTop: 1n << bits,
       metaMask: (1n << bits) - 1n,
       memXorMask: BigInt(f.memXorMask),
+      cursorMask: BigInt(f.cursorMask),
+      flagBits: f.flagBits,
       ebtMask: BigInt(f.ebtMask),
       nullMeta: BigInt(f.nullMeta),
+      malformedMeta: BigInt(f.malformedMeta),
       infiniteMeta: Object.freeze({ 0: BigInt(f.infiniteMeta['0']), 1: BigInt(f.infiniteMeta['1']) }),
       permsAll: f.permsAll,
       upermsAll: f.upermsAll,
@@ -236,8 +239,10 @@ function readWasmResult() {
   };
 }
 
-function decodeRv32yApEntry(apm5, lv) {
-  const entry = RV32Y_AP_TABLE[lv][Number(BigInt(apm5) & 0x1fn)];
+export function decodeRv32yApM(apm5, lvbits = 1) {
+  const lv = lvbits ? 1 : 0;
+  const table = RV32Y_AP_TABLE[lv];
+  const entry = table[Number(BigInt(apm5) & BigInt(table.length - 1))];
   if (!entry.valid) {
     return { ...entry, reserved: true, label: `Reserved (Q${entry.quadrant}.${entry.field}${lv ? '' : ', lvbits=0'})` };
   }
@@ -246,6 +251,24 @@ function decodeRv32yApEntry(apm5, lv) {
   const permStr = active.length ? active.join('+') : 'NONE';
   const modeStr = entry.mode === null ? '' : (entry.mode === 0 ? ' (Cap)' : ' (Int)');
   return { ...entry, reserved: false, label: `${permStr}${modeStr}` };
+}
+
+export function permMask(fmtId, keys, lvbits = 1) {
+  const lv = lvbits ? 1 : 0;
+  if (fmtId === 'rv64y' || fmtId === 'rv32y') {
+    let mask = 0;
+    for (const k of keys) {
+      if (!lv && (k === 'LG' || k === 'SL' || k === 'G')) continue;
+      mask |= RVY_PERM_BITS[k] || 0;
+    }
+    return mask;
+  }
+  const list = fmtId === 'cc128m' ? CC128M_PERM_BITS : CC128_PERM_BITS;
+  let mask = 0;
+  for (const p of list) {
+    if (keys.includes(p.key)) mask |= p.mask;
+  }
+  return mask;
 }
 
 function buildCapObject(fmtId, lv) {
@@ -289,7 +312,7 @@ function buildCapObject(fmtId, lv) {
         hasReservedSet: w.hasReserved,
       };
     } else {
-      const apDecoded = decodeRv32yApEntry(w.rawApField, lv);
+      const apDecoded = decodeRv32yApM(w.rawApField, lv);
       meta = {
         ...baseMeta, apm: w.rawApField, apDecoded, mode: apDecoded.mode,
         modeName: apDecoded.mode === null ? 'N/A (non-exec)' : (apDecoded.mode === 0 ? 'Cap Mode (0)' : 'Int Mode (1)'),
@@ -400,6 +423,12 @@ export function setPerms(fmtId, metaRaw, addr, tag, lvbits, reqPerms, preserveSw
 export function andPerms(fmtId, metaRaw, addr, tag, lvbits, permMask) {
   const lv = lvbits ? 1 : 0;
   wasmEx.cc_and_perms(fmtNum(fmtId), metaRaw, addr, tag ? 1 : 0, lv, BigInt(permMask));
+  return buildCapObject(fmtId, lv);
+}
+
+export function togglePerm(fmtId, metaRaw, addr, tag, lvbits, permBit, enable) {
+  const lv = lvbits ? 1 : 0;
+  wasmEx.cc_toggle_perm(fmtNum(fmtId), metaRaw, addr, tag ? 1 : 0, lv, BigInt(permBit), enable ? 1 : 0);
   return buildCapObject(fmtId, lv);
 }
 

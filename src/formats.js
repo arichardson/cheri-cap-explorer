@@ -1,25 +1,7 @@
 // UI metadata and field-layout helpers layered on top of metadata hydrated
 // directly from the cheri-compressed-cap WASM binary.
 
-import {
-  CC128_MEM_XOR_MASK,
-  CC128_PERM_BITS,
-  CC128M_PERM_BITS,
-  FORMATS,
-  OTYPES,
-  RV32Y_AP_TABLE,
-  RVY_PERM_BITS,
-} from './wasm.js';
-
-export {
-  CC128_MEM_XOR_MASK,
-  CC128_PERM_BITS,
-  CC128M_PERM_BITS,
-  FORMATS,
-  OTYPES,
-  RV32Y_AP_TABLE,
-  RVY_PERM_BITS,
-};
+import { FORMATS } from './wasm.js';
 
 export const RV64Y_PERMS = [
   { key: 'C', name: 'Cap (C)', desc: 'Tagged caps (requires R or W)', requiresLevels: false },
@@ -31,23 +13,6 @@ export const RV64Y_PERMS = [
   { key: 'LG', name: 'LG', desc: 'Load Global (requires C + R)', requiresLevels: true },
   { key: 'SL', name: 'SL', desc: 'Store Local (requires C + W)', requiresLevels: true },
 ];
-
-export function decodeRv32yApM(apm5, lvbits = 1) {
-  const lv = lvbits ? 1 : 0;
-  const entry = RV32Y_AP_TABLE[lv][Number(BigInt(apm5) & 0x1fn)];
-  if (!entry.valid) {
-    return {
-      ...entry,
-      reserved: true,
-      label: `Reserved (Q${entry.quadrant}.${entry.field}${lv ? '' : ', lvbits=0'})`,
-    };
-  }
-  const keys = lv ? ['R', 'W', 'X', 'C', 'LM', 'LG', 'SL', 'ASR'] : ['R', 'W', 'X', 'C', 'LM', 'ASR'];
-  const active = keys.filter(k => Boolean(entry.perms & RVY_PERM_BITS[k]));
-  const permStr = active.length ? active.join('+') : 'NONE';
-  const modeStr = entry.mode === null ? '' : (entry.mode === 0 ? ' (Cap)' : ' (Int)');
-  return { ...entry, reserved: false, label: `${permStr}${modeStr}` };
-}
 
 const FIELD_TARGETS = Object.freeze({
   sdp: ['perms', 'sdp'],
@@ -83,6 +48,29 @@ export function getBitFields(fmtId, ef, lvbits = 1) {
     desc,
     targets: FIELD_TARGETS[id] || [],
   });
+  const widthOf = (r) => r.hi - r.lo + 1;
+  const appendBoundsFields = (base, invertedExp = false) => {
+    const tHi = widthOf(f.EXP_ZERO_TOP) - 1;
+    const bHi = widthOf(f.EXP_ZERO_BOTTOM) - 1;
+    if (ef === 1) {
+      return [
+        ...base,
+        seg('top', `T[${tHi}:0]`, 'T', f.EXP_ZERO_TOP, 'fld-t', `Top mantissa bits [${tHi}:0]`),
+        seg('bottom', `B[${bHi}:0]`, 'B', f.EXP_ZERO_BOTTOM, 'fld-b', `Base mantissa bits [${bHi}:0]`),
+      ];
+    }
+    const tLo = widthOf(f.TE);
+    const bLo = widthOf(f.BE);
+    const inv = invertedExp ? '~' : '';
+    const invLabel = invertedExp ? 'Inverted ' : '';
+    return [
+      ...base,
+      seg('top', `T[${tHi}:${tLo}]`, 'T', f.EXP_NONZERO_TOP, 'fld-t', `Top mantissa bits [${tHi}:${tLo}]`),
+      seg('te', `${inv}TE`, 'TE', f.TE, 'fld-exp', `${invLabel}Exponent high bits`),
+      seg('bottom', `B[${bHi}:${bLo}]`, 'B', f.EXP_NONZERO_BOTTOM, 'fld-b', `Base mantissa bits [${bHi}:${bLo}]`),
+      seg('be', `${inv}BE`, 'BE', f.BE, 'fld-exp', `${invLabel}Exponent low bits`),
+    ];
+  };
 
   if (fmtId === 'rv64y') {
     const base = [
@@ -104,18 +92,7 @@ export function getBitFields(fmtId, ef, lvbits = 1) {
       seg('otype', 'CT', 'CT', f.OTYPE, 'fld-ct', 'Cap Type (0=Unsealed, 1=Sentry)'),
       seg('ef', 'EF', 'EF', f.EF, 'fld-ef', 'Exponent Format (1 => E=0, 0 => internal E)'),
     ];
-    if (ef === 1) {
-      return [...base,
-        seg('top', 'T[11:0]', 'T', f.EXP_ZERO_TOP, 'fld-t', 'Top mantissa bits [11:0]'),
-        seg('bottom', 'B[13:0]', 'B', f.EXP_ZERO_BOTTOM, 'fld-b', 'Base mantissa bits [13:0]'),
-      ];
-    }
-    return [...base,
-      seg('top', 'T[11:3]', 'T', f.EXP_NONZERO_TOP, 'fld-t', 'Top mantissa bits [11:3]'),
-      seg('te', 'TE', 'TE', f.TE, 'fld-exp', 'Exponent high bits'),
-      seg('bottom', 'B[13:3]', 'B', f.EXP_NONZERO_BOTTOM, 'fld-b', 'Base mantissa bits [13:3]'),
-      seg('be', 'BE', 'BE', f.BE, 'fld-exp', 'Exponent low bits'),
-    ];
+    return appendBoundsFields(base);
   }
 
   if (fmtId === 'rv32y') {
@@ -130,18 +107,7 @@ export function getBitFields(fmtId, ef, lvbits = 1) {
       seg('ef', 'EF', 'EF', f.EF, 'fld-ef', 'Exponent Format (1 => E=0, 0 => internal E)'),
       seg('le', 'LE', 'LE', f.LEN_MSB, ef === 1 ? 'fld-t' : 'fld-exp', ef === 1 ? 'Length MSB (when EF=1)' : 'Exponent MSB (when EF=0)'),
     ];
-    if (ef === 1) {
-      return [...base,
-        seg('top', 'T[7:0]', 'T', f.EXP_ZERO_TOP, 'fld-t', 'Top mantissa bits [7:0]'),
-        seg('bottom', 'B[9:0]', 'B', f.EXP_ZERO_BOTTOM, 'fld-b', 'Base mantissa bits [9:0]'),
-      ];
-    }
-    return [...base,
-      seg('top', 'T[7:2]', 'T', f.EXP_NONZERO_TOP, 'fld-t', 'Top mantissa bits [7:2]'),
-      seg('te', 'TE', 'TE', f.TE, 'fld-exp', 'Exponent high bits'),
-      seg('bottom', 'B[9:2]', 'B', f.EXP_NONZERO_BOTTOM, 'fld-b', 'Base mantissa bits [9:2]'),
-      seg('be', 'BE', 'BE', f.BE, 'fld-exp', 'Exponent low bits'),
-    ];
+    return appendBoundsFields(base);
   }
 
   if (fmtId === 'cc128m') {
@@ -152,18 +118,7 @@ export function getBitFields(fmtId, ef, lvbits = 1) {
       seg('otype', 'OTYPE', 'OT', f.OTYPE, 'fld-ct', 'Object Type (0=Unsealed, 1=RB, 2=LPB, 3=LB)'),
       seg('ef', 'IE', 'IE', f.IE, 'fld-ef', 'In-memory IE (1 => E=0, 0 => inverted internal E)'),
     ];
-    if (ef === 1) {
-      return [...base,
-        seg('top', 'T[13:0]', 'T', f.EXP_ZERO_TOP, 'fld-t', 'Top mantissa [13:0]'),
-        seg('bottom', 'B[15:0]', 'B', f.EXP_ZERO_BOTTOM, 'fld-b', 'Base mantissa [15:0]'),
-      ];
-    }
-    return [...base,
-      seg('top', 'T[13:3]', 'T', f.EXP_NONZERO_TOP, 'fld-t', 'Top mantissa [13:3]'),
-      seg('te', '~TE', 'TE', f.TE, 'fld-exp', 'Inverted Exponent high bits'),
-      seg('bottom', 'B[15:3]', 'B', f.EXP_NONZERO_BOTTOM, 'fld-b', 'Base mantissa [15:3]'),
-      seg('be', '~BE', 'BE', f.BE, 'fld-exp', 'Inverted Exponent low bits'),
-    ];
+    return appendBoundsFields(base, true);
   }
 
   const base = [
@@ -174,18 +129,7 @@ export function getBitFields(fmtId, ef, lvbits = 1) {
     seg('otype', 'OTYPE', 'OT', f.OTYPE, 'fld-ct', 'Object Type'),
     seg('ef', 'IE', 'IE', f.IE, 'fld-ef', 'Internal Exponent (0 => E=0, 1 => internal E)'),
   ];
-  if (ef === 1) {
-    return [...base,
-      seg('top', 'T[11:0]', 'T', f.EXP_ZERO_TOP, 'fld-t', 'Top mantissa [11:0]'),
-      seg('bottom', 'B[13:0]', 'B', f.EXP_ZERO_BOTTOM, 'fld-b', 'Base mantissa [13:0]'),
-    ];
-  }
-  return [...base,
-    seg('top', 'T[11:3]', 'T', f.EXP_NONZERO_TOP, 'fld-t', 'Top mantissa [11:3]'),
-    seg('te', 'TE', 'TE', f.TE, 'fld-exp', 'Exponent high bits'),
-    seg('bottom', 'B[13:3]', 'B', f.EXP_NONZERO_BOTTOM, 'fld-b', 'Base mantissa [13:3]'),
-    seg('be', 'BE', 'BE', f.BE, 'fld-exp', 'Exponent low bits'),
-  ];
+  return appendBoundsFields(base);
 }
 
 export function getHexFieldMap(fmtId, ef, lvbits = 1) {

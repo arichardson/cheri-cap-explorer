@@ -12,26 +12,26 @@ import {
   setBits,
 } from './format.js';
 import {
+  RV64Y_PERMS,
+  getBitFields,
+  getHexFieldMap,
+} from './formats.js';
+import {
   CC128_PERM_BITS,
   CC128M_PERM_BITS,
   FORMATS,
   OTYPES,
   RV32Y_AP_TABLE,
-  RV64Y_PERMS,
   RVY_PERM_BITS,
-  decodeRv32yApM,
-  getBitFields,
-  getHexFieldMap,
-} from './formats.js';
-import {
   computeBoundsEncoding,
   decodeCapability,
+  decodeRv32yApM,
   legalizePerms,
   setLevel,
   setMode,
   setOtype,
-  setPerms,
   setSwPerms,
+  togglePerm,
 } from './wasm.js';
 
 export function renderRegBar(cap, state) {
@@ -52,8 +52,9 @@ export function renderRegBar(cap, state) {
       return `<span class="hex-nib ${m.cls}" data-fields="${m.fieldIds.join(' ')}">${ch}</span>`;
     }).join('');
     let loHtml;
-    if (state.fmtId === 'cc128m') {
-      loHtml = `<span class="cap-hex-tbi" title="TBI flags (addr[63:56])">${loHex.slice(0, 2)}</span><span class="cap-hex-lo">${loHex.slice(2)}</span>`;
+    if (fmt.flagBits > 0) {
+      const tbiDigits = fmt.flagBits / 4;
+      loHtml = `<span class="cap-hex-tbi" title="TBI flags (addr[${fmt.xlen - 1}:${fmt.xlen - fmt.flagBits}])">${loHex.slice(0, tbiDigits)}</span><span class="cap-hex-lo">${loHex.slice(tbiDigits)}</span>`;
     } else {
       loHtml = `<span class="cap-hex-lo">${loHex}</span>`;
     }
@@ -774,7 +775,7 @@ export function renderInspector(cap, state, onChange) {
       ? `<span class="perm-sep" aria-hidden="true"></span><button type="button" id="rvy-gl-chip" class="perm-chip" data-perm-key="G" aria-pressed="${cap.meta.gl ? 'true' : 'false'}" data-desc="G — Global flag (Zylevels1)" title="Global flag (Zylevels1)">G</button>`
       : '';
 
-    const sdpMax = is64 ? '0xf' : '0x3';
+    const sdpMax = `0x${fmt.upermsAll.toString(16)}`;
     const sdpInput = `
       <label class="perm-inline-field" for="rvy-sdp-input">
         <span>SDP</span>
@@ -813,17 +814,7 @@ export function renderInspector(cap, state, onChange) {
       btn.addEventListener('click', () => {
         const k = btn.dataset.permKey;
         const on = Boolean(cap.meta.perms[k]);
-        let req = cap.meta.hwperms | (lv && cap.meta.gl ? RVY_PERM_BITS.G : 0);
-        if (!on) {
-          req |= RVY_PERM_BITS[k];
-          if (k === 'C' && !(req & (RVY_PERM_BITS.R | RVY_PERM_BITS.W))) req |= RVY_PERM_BITS.R;
-          if (k === 'LM' || k === 'LG') req |= RVY_PERM_BITS.C | RVY_PERM_BITS.R;
-          if (k === 'SL') req |= RVY_PERM_BITS.C | RVY_PERM_BITS.W;
-          if (k === 'ASR') req |= RVY_PERM_BITS.X;
-        } else {
-          req &= ~RVY_PERM_BITS[k];
-        }
-        state.metaRaw = setPerms(state.fmtId, state.metaRaw, state.addr, state.tag, lv, req, true).cap.metaRaw;
+        state.metaRaw = togglePerm(state.fmtId, state.metaRaw, state.addr, state.tag, lv, RVY_PERM_BITS[k], !on).cap.metaRaw;
         onChange();
       });
     });
@@ -864,7 +855,7 @@ export function renderInspector(cap, state, onChange) {
         ${mode.map(chipHtml).join('')}
         <label class="perm-inline-field" for="morello-tbi-input">
           <span>TBI</span>
-          <input id="morello-tbi-input" type="text" value="0x${cap.meta.flags.toString(16).padStart(2, '0')}" title="TBI flags (addr[63:56])" spellcheck="false" autocomplete="off" />
+          <input id="morello-tbi-input" type="text" value="0x${cap.meta.flags.toString(16).padStart(2, '0')}" title="TBI flags (addr[${fmt.xlen - 1}:${fmt.xlen - fmt.flagBits}])" spellcheck="false" autocomplete="off" />
         </label>
       </div>
       <div id="perm-hint" class="perm-hint"></div>`;
@@ -874,8 +865,7 @@ export function renderInspector(cap, state, onChange) {
       btn.addEventListener('click', () => {
         const mask = Number(btn.dataset.mask);
         const on = btn.getAttribute('aria-pressed') === 'true';
-        const next = on ? (cap.meta.permsMask & ~mask) : (cap.meta.permsMask | mask);
-        state.metaRaw = setPerms('cc128m', state.metaRaw, state.addr, state.tag, 1, next, false).cap.metaRaw;
+        state.metaRaw = togglePerm('cc128m', state.metaRaw, state.addr, state.tag, 1, mask, !on).cap.metaRaw;
         onChange();
       });
     });
@@ -883,8 +873,9 @@ export function renderInspector(cap, state, onChange) {
       const parsed = parseNumInput(e.target.value);
       e.target.toggleAttribute('aria-invalid', parsed === null);
       if (parsed === null) return;
-      const tbi = parsed & 0xffn;
-      state.addr = (tbi << 56n) | (state.addr & 0x00ffffffffffffffn);
+      const shift = BigInt(fmt.xlen - fmt.flagBits);
+      const tbiMask = (1n << BigInt(fmt.flagBits)) - 1n;
+      state.addr = ((parsed & tbiMask) << shift) | (state.addr & fmt.cursorMask);
       onChange();
     });
   } else {
@@ -897,7 +888,7 @@ export function renderInspector(cap, state, onChange) {
         }).join('')}
         <label class="perm-inline-field" for="cc128-up-input">
           <span>U</span>
-          <input id="cc128-up-input" type="text" value="0x${cap.meta.uperms.toString(16)}" title="User permissions (0x0–0xf)" spellcheck="false" autocomplete="off" />
+          <input id="cc128-up-input" type="text" value="0x${cap.meta.uperms.toString(16)}" title="User permissions (0x0–0x${fmt.upermsAll.toString(16)})" spellcheck="false" autocomplete="off" />
         </label>
       </div>
       <div id="perm-hint" class="perm-hint"></div>`;
@@ -907,8 +898,7 @@ export function renderInspector(cap, state, onChange) {
       btn.addEventListener('click', () => {
         const mask = Number(btn.dataset.mask);
         const on = btn.getAttribute('aria-pressed') === 'true';
-        const next = on ? (cap.meta.hwperms & ~mask) : (cap.meta.hwperms | mask);
-        state.metaRaw = setPerms('cc128', state.metaRaw, state.addr, state.tag, 1, next, true).cap.metaRaw;
+        state.metaRaw = togglePerm('cc128', state.metaRaw, state.addr, state.tag, 1, mask, !on).cap.metaRaw;
         onChange();
       });
     });

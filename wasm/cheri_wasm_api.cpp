@@ -3,8 +3,8 @@
  * for RV64Y (cc128r), RV32Y (cc64r), CHERI-128 (cc128), and Arm Morello (cc128m).
  *
  * Exports unified format-dispatched capability operations plus embedded JSON
- * metadata generated directly from the library headers via LS_FIELDS, LS_PERMS,
- * LS_SPECIAL_OTYPES, and CompressedCap* constexpr constants.
+ * metadata generated directly from the library headers via LS_SPECIAL_OTYPES
+ * and CompressedCap* constexpr constants.
  */
 
 #include <stddef.h>
@@ -93,6 +93,8 @@ template <> struct FormatTraits<CompressedCap128r> {
     static constexpr const char* name = "RV64Y (128-bit)";
     static constexpr bool is_rvy = true;
     static constexpr bool is_v9 = false;
+    static constexpr uint64_t level_perms_mask =
+        CC128R_PERM_ELEVATE_LEVEL | CC128R_PERM_STORE_LEVEL | CC128R_PERM_LEVEL;
     static uint64_t raw_ap(const CompressedCap128r::cap_t& cap) {
         return (cap.cr_pesbt >> CC128R_FIELD_AP_START) & CC128R_FIELD_AP_MASK_NOT_SHIFTED;
     }
@@ -103,6 +105,10 @@ template <> struct FormatTraits<CompressedCap128r> {
     static bool noncanon_inf(const CompressedCap128r::cap_t&, const CompressedCap128r::bounds_bits&, uint64_t) {
         return false;
     }
+    static uint64_t malformed_meta() {
+        // IE=1 (EF=0), encoded E=0 (actual E=MAX_EXPONENT), and B MSB set.
+        return 1ULL << CC128R_FIELD_EXP_NONZERO_BOTTOM_LAST;
+    }
     static CompressedCap128r::addr_t ebt_from_cap(const CompressedCap128r::cap_t&, uint32_t ebt) { return ebt; }
     static CompressedCap128r::cap_t make_inf(uint8_t lvbits) {
         return CompressedCap128r::make_max_perms_cap(0, 0, CompressedCap128r::MAX_TOP, CompressedCap128r::MODE_CAP,
@@ -111,7 +117,6 @@ template <> struct FormatTraits<CompressedCap128r> {
     static CompressedCap128r::cap_t decode_ui(uint64_t pesbt, uint64_t addr, bool tag, uint8_t lvbits, bool) {
         return CompressedCap128r::decompress_raw(pesbt, addr, tag, lvbits);
     }
-    static bool has_mode_api() { return true; }
     static constexpr auto mode_cap = CompressedCap128r::MODE_CAP;
     static constexpr auto mode_int = CompressedCap128r::MODE_INT;
 };
@@ -121,6 +126,8 @@ template <> struct FormatTraits<CompressedCap64r> {
     static constexpr const char* name = "RV32Y (64-bit)";
     static constexpr bool is_rvy = true;
     static constexpr bool is_v9 = false;
+    static constexpr uint64_t level_perms_mask =
+        CC64R_PERM_ELEVATE_LEVEL | CC64R_PERM_STORE_LEVEL | CC64R_PERM_LEVEL;
     static uint64_t raw_ap(const CompressedCap64r::cap_t& cap) {
         return (cap.cr_pesbt >> CC64R_FIELD_AP_M_START) & CC64R_FIELD_AP_M_MASK_NOT_SHIFTED;
     }
@@ -132,6 +139,10 @@ template <> struct FormatTraits<CompressedCap64r> {
     }
     static bool noncanon_inf(const CompressedCap64r::cap_t&, const CompressedCap64r::bounds_bits&, uint64_t) {
         return false;
+    }
+    static uint64_t malformed_meta() {
+        // IE=1 (EF=0), encoded E=0 (actual E=MAX_EXPONENT), and B MSB set.
+        return 1ULL << CC64R_FIELD_EXP_NONZERO_BOTTOM_LAST;
     }
     static CompressedCap64r::addr_t ebt_from_cap(const CompressedCap64r::cap_t&, uint32_t ebt) { return ebt; }
     static CompressedCap64r::cap_t make_inf(uint8_t lvbits) {
@@ -150,6 +161,7 @@ template <> struct FormatTraits<CompressedCap128> {
     static constexpr const char* name = "CHERI-128 (v9 / CC128)";
     static constexpr bool is_rvy = false;
     static constexpr bool is_v9 = true;
+    static constexpr uint64_t level_perms_mask = 0;
     static uint64_t raw_ap(const CompressedCap128::cap_t& cap) {
         return (cap.cr_pesbt >> CC128_FIELD_HWPERMS_START) & CC128_FIELD_HWPERMS_MASK_NOT_SHIFTED;
     }
@@ -161,6 +173,14 @@ template <> struct FormatTraits<CompressedCap128> {
     }
     static bool noncanon_inf(const CompressedCap128::cap_t&, const CompressedCap128::bounds_bits&, uint64_t) {
         return false;
+    }
+    static uint64_t malformed_meta() {
+        const uint64_t e = CC128_MAX_EXPONENT;
+        const uint64_t be = (e & CC128_FIELD_EXPONENT_LOW_PART_MASK_NOT_SHIFTED) << CC128_FIELD_EXPONENT_LOW_PART_START;
+        const uint64_t te =
+            ((e >> CC128_FIELD_EXPONENT_LOW_PART_SIZE) & CC128_FIELD_EXPONENT_HIGH_PART_MASK_NOT_SHIFTED)
+            << CC128_FIELD_EXPONENT_HIGH_PART_START;
+        return (1ULL << CC128_FIELD_INTERNAL_EXPONENT_START) | te | be | (1ULL << CC128_FIELD_EXP_NONZERO_BOTTOM_LAST);
     }
     static CompressedCap128::addr_t ebt_from_cap(const CompressedCap128::cap_t&, uint32_t ebt) { return ebt; }
     static CompressedCap128::cap_t make_inf(uint8_t) {
@@ -179,21 +199,33 @@ template <> struct FormatTraits<CompressedCap128m> {
     static constexpr const char* name = "Morello (CC128m)";
     static constexpr bool is_rvy = false;
     static constexpr bool is_v9 = false;
+    static constexpr uint64_t level_perms_mask = 0;
     static uint64_t raw_ap(const CompressedCap128m::cap_t& cap) {
         return (cap.cr_pesbt >> CC128M_FIELD_ALL_PERMS_START) & CC128M_FIELD_ALL_PERMS_MASK_NOT_SHIFTED;
     }
     static uint32_t extra_l8(const CompressedCap128m::cap_t&) { return 0; }
     static uint32_t mode_or_flags(const CompressedCap128m::cap_t& cap) {
-        return static_cast<uint32_t>(cap._cr_cursor >> 56);
+        return static_cast<uint32_t>(cap._cr_cursor >> (CompressedCap128m::ADDR_WIDTH - MORELLO_FLAG_BITS));
     }
     static bool noncanon_inf(const CompressedCap128m::cap_t&, const CompressedCap128m::bounds_bits& bb,
                              uint64_t pesbt_mem) {
         if (bb.IE && bb.E == CompressedCap128m::MAX_ENCODABLE_EXPONENT) {
-            uint64_t b_hi = (pesbt_mem >> 3) & 0x1fffULL;
-            uint64_t t_hi = (pesbt_mem >> 19) & 0x7ffULL;
+            uint64_t b_hi =
+                (pesbt_mem >> CC128M_FIELD_EXP_NONZERO_BOTTOM_START) & CC128M_FIELD_EXP_NONZERO_BOTTOM_MASK_NOT_SHIFTED;
+            uint64_t t_hi =
+                (pesbt_mem >> CC128M_FIELD_EXP_NONZERO_TOP_START) & CC128M_FIELD_EXP_NONZERO_TOP_MASK_NOT_SHIFTED;
             return b_hi != 0 || t_hi != 0;
         }
         return false;
+    }
+    static uint64_t malformed_meta() {
+        const uint64_t e_enc = ~(static_cast<uint64_t>(CompressedCap128m::MAX_EXPONENT) + 5ULL);
+        const uint64_t be =
+            (e_enc & CC128M_FIELD_EXPONENT_LOW_PART_MASK_NOT_SHIFTED) << CC128M_FIELD_EXPONENT_LOW_PART_START;
+        const uint64_t te =
+            ((e_enc >> CC128M_FIELD_EXPONENT_LOW_PART_SIZE) & CC128M_FIELD_EXPONENT_HIGH_PART_MASK_NOT_SHIFTED)
+            << CC128M_FIELD_EXPONENT_HIGH_PART_START;
+        return (te | be) ^ CompressedCap128m::MEM_XOR_MASK;
     }
     static CompressedCap128m::addr_t ebt_from_cap(const CompressedCap128m::cap_t& cap, uint32_t) {
         return CompressedCap128m::compress_mem(cap) & CompressedCap128m::EBT_MASK;
@@ -214,31 +246,23 @@ template <typename CC> static uint64_t ui_pesbt(const typename CC::cap_t& cap) {
     }
 }
 
-template <typename CC> static uint64_t clean_arch_perms(const typename CC::cap_t& cap) {
-    using Traits = FormatTraits<CC>;
-    if constexpr (CC::IS_MORELLO) {
-        return static_cast<uint64_t>(cap.all_permissions() & CC::PERMS_MASK);
-    } else {
-        uint64_t p = static_cast<uint64_t>(cap.all_permissions() & CC::PERMS_ALL);
-        if constexpr (Traits::is_rvy) {
-            if (cap.cr_lvbits == 0) {
-                p &= ~static_cast<uint64_t>(CC128R_PERM_ELEVATE_LEVEL | CC128R_PERM_STORE_LEVEL | CC128R_PERM_LEVEL);
-            }
-        }
-        return p;
-    }
-}
-
 template <typename CC>
 static typename CC::addr_t strip_disabled_level_perms(const typename CC::cap_t& cap, typename CC::addr_t perms) {
-    using Traits = FormatTraits<CC>;
-    if constexpr (Traits::is_rvy) {
+    if constexpr (FormatTraits<CC>::is_rvy) {
         if (cap.cr_lvbits == 0) {
-            perms &= ~static_cast<typename CC::addr_t>(CC128R_PERM_ELEVATE_LEVEL | CC128R_PERM_STORE_LEVEL |
-                                                       CC128R_PERM_LEVEL);
+            perms &= ~static_cast<typename CC::addr_t>(FormatTraits<CC>::level_perms_mask);
         }
     }
     return perms;
+}
+
+template <typename CC> static uint64_t clean_arch_perms(const typename CC::cap_t& cap) {
+    if constexpr (CC::IS_MORELLO) {
+        return static_cast<uint64_t>(cap.all_permissions() & CC::PERMS_MASK);
+    } else {
+        const auto p = static_cast<typename CC::addr_t>(cap.all_permissions() & CC::PERMS_ALL);
+        return static_cast<uint64_t>(strip_disabled_level_perms<CC>(cap, p));
+    }
 }
 
 template <typename CC>
@@ -257,8 +281,12 @@ static uint64_t fill_result(const typename CC::cap_t& cap, bool exact, uint32_t 
 
     bool has_res = cap.reserved_bits() != 0;
     if constexpr (Traits::is_rvy && CC::ADDR_WIDTH == 64) {
-        if (cap.cr_lvbits == 0 && (raw_ap & 0xc0ULL) != 0) {
-            has_res = true;
+        if (cap.cr_lvbits == 0) {
+            const auto inf0 = Traits::make_inf(0);
+            const uint64_t lv0_ap_mask = Traits::raw_ap(inf0);
+            if ((raw_ap & ~lv0_ap_mask) != 0) {
+                has_res = true;
+            }
         }
     }
 
@@ -539,13 +567,91 @@ static uint64_t do_set_otype(uint64_t pesbt, uint64_t addr, uint32_t tag, uint32
     return fill_result<CC>(cap, true, status);
 }
 
-template <typename Fn> static decltype(auto) dispatch(uint32_t fmt, Fn&& fn) {
-    switch (fmt) {
-    case CC_FMT_RV64Y: return fn.template operator()<CompressedCap128r>();
-    case CC_FMT_RV32Y: return fn.template operator()<CompressedCap64r>();
-    case CC_FMT_CC128: return fn.template operator()<CompressedCap128>();
-    case CC_FMT_CC128M: return fn.template operator()<CompressedCap128m>();
-    default: return fn.template operator()<CompressedCap128r>();
+template <typename CC>
+static uint64_t do_toggle_perm(uint64_t pesbt, uint64_t addr, uint32_t tag, uint32_t lvbits, uint64_t perm_bit,
+                               uint32_t enable) {
+    using Traits = FormatTraits<CC>;
+    using addr_t = typename CC::addr_t;
+    const uint8_t lv = lvbits ? 1 : 0;
+    auto cap = Traits::decode_ui(pesbt, addr, tag != 0, lv, false);
+    const addr_t bit = static_cast<addr_t>(perm_bit);
+
+    if constexpr (CC::IS_MORELLO) {
+        const addr_t cur = static_cast<addr_t>(clean_arch_perms<CC>(cap));
+        const addr_t next = (enable ? (cur | bit) : (cur & ~bit)) & CC::PERMS_MASK;
+        CC::set_permissions(&cap, next);
+        return fill_result<CC>(cap, true, CC_STATUS_OK);
+    } else if constexpr (!Traits::is_rvy) {
+        const addr_t cur = static_cast<addr_t>(clean_arch_perms<CC>(cap));
+        const addr_t sw = static_cast<addr_t>(cap.software_permissions()) << CC::UPERMS_SHFT;
+        const addr_t next = ((enable ? (cur | bit) : (cur & ~bit)) & CC::PERMS_ALL) | sw;
+        CC::set_permissions(&cap, next);
+        return fill_result<CC>(cap, true, CC_STATUS_OK);
+    } else {
+        const addr_t lv_flag = (lv && cap.level()) ? static_cast<addr_t>(CC128R_PERM_LEVEL) : 0;
+        const addr_t sw = static_cast<addr_t>(cap.software_permissions()) << CC::UPERMS_SHFT;
+        const addr_t allowed = strip_disabled_level_perms<CC>(cap, CC::PERMS_ALL & ~static_cast<addr_t>(CC128R_PERM_LEVEL));
+        const addr_t cur_arch = static_cast<addr_t>(clean_arch_perms<CC>(cap)) & allowed;
+
+        if (!enable) {
+            const addr_t next = strip_disabled_level_perms<CC>(cap, (cur_arch & ~bit) | lv_flag | sw);
+            CC::set_permissions(&cap, CC::legalize_permissions(cap, next));
+            return fill_result<CC>(cap, true, CC_STATUS_OK);
+        }
+
+        const addr_t target = (cur_arch | bit) & allowed;
+        const addr_t direct = target | lv_flag;
+        if (CC::legalize_permissions(cap, direct) == direct) {
+            CC::set_permissions(&cap, direct | sw);
+            return fill_result<CC>(cap, true, CC_STATUS_OK);
+        }
+
+        // Order R before W so minimal-addition ties prefer Read over Write.
+        const addr_t bits_lv[8] = {
+            CC128R_PERM_READ,
+            CC128R_PERM_WRITE,
+            CC128R_PERM_CAPABILITY,
+            CC128R_PERM_EXECUTE,
+            CC128R_PERM_LOAD_MUTABLE,
+            CC128R_PERM_ACCESS_SYS_REGS,
+            CC128R_PERM_ELEVATE_LEVEL,
+            CC128R_PERM_STORE_LEVEL,
+        };
+        const unsigned count = lv ? 8u : 6u;
+        const unsigned total = 1u << count;
+
+        addr_t best_superset = 0;
+        bool have_superset = false;
+        int best_superset_cost = 99;
+        addr_t best_any = 0;
+        bool have_any = false;
+        int best_any_cost = 99;
+
+        for (unsigned m = 0; m < total; m++) {
+            addr_t cand = 0;
+            for (unsigned i = 0; i < count; i++) {
+                if (m & (1u << i)) cand |= bits_lv[i];
+            }
+            if ((cand & bit) == 0) continue;
+            const addr_t test = cand | lv_flag;
+            if (CC::legalize_permissions(cap, test) != test) continue;
+            const int dist = __builtin_popcount(static_cast<unsigned>(cand ^ target));
+            if ((cand & target) == target) {
+                if (!have_superset || dist < best_superset_cost) {
+                    have_superset = true;
+                    best_superset = cand;
+                    best_superset_cost = dist;
+                }
+            } else if (!have_any || dist < best_any_cost) {
+                have_any = true;
+                best_any = cand;
+                best_any_cost = dist;
+            }
+        }
+
+        const addr_t chosen = have_superset ? best_superset : (have_any ? best_any : cur_arch);
+        CC::set_permissions(&cap, chosen | lv_flag | sw);
+        return fill_result<CC>(cap, true, CC_STATUS_OK);
     }
 }
 
@@ -645,8 +751,11 @@ template <typename CC> static void write_format_common(JsonWriter& j) {
     j.str(",\"maxE\":"); j.u64(CC::MAX_EXPONENT);
     j.str(",\"maxEncodableE\":"); j.u64(CC::MAX_ENCODABLE_EXPONENT);
     j.str(",\"memXorMask\":"); j.hexstr(static_cast<uint64_t>(CC::MEM_XOR_MASK));
+    j.str(",\"cursorMask\":"); j.hexstr(static_cast<uint64_t>(CC::CURSOR_MASK));
+    j.str(",\"flagBits\":"); j.u64(CC::IS_MORELLO ? MORELLO_FLAG_BITS : 0);
     j.str(",\"ebtMask\":"); j.hexstr(static_cast<uint64_t>(CC::EBT_MASK));
     j.str(",\"nullMeta\":"); j.hexstr(static_cast<uint64_t>(CC::NULL_PESBT));
+    j.str(",\"malformedMeta\":"); j.hexstr(Traits::malformed_meta());
     j.str(",\"infiniteMeta\":{\"0\":"); j.hexstr(ui_pesbt<CC>(inf0));
     j.str(",\"1\":"); j.hexstr(ui_pesbt<CC>(inf1)); j.ch('}');
     j.str(",\"permsAll\":"); j.u64(static_cast<uint64_t>(CC::PERMS_ALL));
@@ -889,6 +998,11 @@ WASM_EXPORT uint64_t cc_set_perms(uint32_t fmt, uint64_t pesbt, uint64_t addr, u
 WASM_EXPORT uint64_t cc_and_perms(uint32_t fmt, uint64_t pesbt, uint64_t addr, uint32_t tag, uint32_t lvbits,
                                   uint64_t perm_mask) {
     DISPATCH(fmt, do_and_perms, pesbt, addr, tag, lvbits, perm_mask);
+}
+
+WASM_EXPORT uint64_t cc_toggle_perm(uint32_t fmt, uint64_t pesbt, uint64_t addr, uint32_t tag, uint32_t lvbits,
+                                    uint64_t perm_bit, uint32_t enable) {
+    DISPATCH(fmt, do_toggle_perm, pesbt, addr, tag, lvbits, perm_bit, enable);
 }
 
 WASM_EXPORT uint64_t cc_set_sw_perms(uint32_t fmt, uint64_t pesbt, uint64_t addr, uint32_t tag, uint32_t lvbits,

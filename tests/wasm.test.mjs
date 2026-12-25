@@ -5,6 +5,7 @@ import {
   formatCapText,
   parseCapHexInput,
 } from '../src/format.js';
+import { buildPreset, parseInstruction, simulateInstruction } from '../src/sim.js';
 import {
   CC128_MEM_XOR_MASK,
   CC128_PERM_BITS,
@@ -13,17 +14,16 @@ import {
   OTYPES,
   RV32Y_AP_TABLE,
   RVY_PERM_BITS,
-} from '../src/formats.js';
-import { buildPreset, parseInstruction, simulateInstruction } from '../src/sim.js';
-import {
   andPerms,
   boundsAddr,
   computeBoundsEncoding,
   decodeCapability,
+  decodeRv32yApM,
   initWasm,
   isRepresentable,
   legalizePerms,
   makeInfiniteCap,
+  permMask,
   setAddr,
   setBounds,
   setLevel,
@@ -31,6 +31,7 @@ import {
   setOtype,
   setPerms,
   setSwPerms,
+  togglePerm,
 } from '../src/wasm.js';
 
 await initWasm();
@@ -41,16 +42,69 @@ await initWasm();
     assert.ok(FORMATS[fmtId], `FORMATS.${fmtId} hydrated`);
     assert.ok(FORMATS[fmtId].metaMask > 0n);
     assert.ok(FORMATS[fmtId].addrMask > 0n);
+    assert.ok(FORMATS[fmtId].cursorMask > 0n);
     assert.ok(FORMATS[fmtId].ebtMask > 0n);
+    assert.equal(typeof FORMATS[fmtId].flagBits, 'number');
+    assert.ok(FORMATS[fmtId].malformedMeta > 0n);
+    const mal = buildPreset(fmtId, 'malformed', 1);
+    const decMal = decodeCapability(fmtId, mal.metaRaw, mal.addr, mal.tag, { lvbits: 1 });
+    if (fmtId !== 'cc128') {
+      assert.equal(decMal.bounds.malformed, true, `${fmtId} malformedMeta must decode as malformed`);
+    } else {
+      // CC128 (ISAv9) does not set cr_bounds_valid=false in compute_base_top, so verify E=maxE and non-zero B.
+      assert.equal(decMal.bounds.E, FORMATS.cc128.maxE);
+      assert.ok(decMal.bounds.B > 0n);
+    }
     assert.ok(Object.keys(FORMATS[fmtId].fields).length >= 10);
     assert.ok(OTYPES[fmtId] && OTYPES[fmtId].UNSEALED !== undefined && OTYPES[fmtId].SENTRY !== undefined);
   }
+  assert.equal(FORMATS.cc128m.flagBits, 8);
+  assert.equal(FORMATS.cc128m.cursorMask, 0x00ffffffffffffffn);
+  assert.equal(FORMATS.rv64y.flagBits, 0);
+  assert.equal(FORMATS.rv64y.cursorMask, FORMATS.rv64y.addrMask);
   assert.ok(RVY_PERM_BITS.R > 0 && RVY_PERM_BITS.LG > 0 && RVY_PERM_BITS.G > 0);
   assert.ok(CC128_PERM_BITS.length >= 10);
   assert.ok(CC128M_PERM_BITS.length >= 14);
   assert.equal(RV32Y_AP_TABLE[0].length, 32);
   assert.equal(RV32Y_AP_TABLE[1].length, 32);
+  assert.equal(decodeRv32yApM(0, 1).reserved, false);
+  assert.equal(permMask('rv64y', ['R', 'LG'], 0), RVY_PERM_BITS.R);
+  assert.equal(permMask('rv64y', ['R', 'LG'], 1), RVY_PERM_BITS.R | RVY_PERM_BITS.LG);
   assert.ok(CC128_MEM_XOR_MASK > 0n);
+}
+
+// 0b. togglePerm across all 4 formats (including minimal legal supersets on RV64Y & RV32Y)
+{
+  for (const fmtId of ['rv64y', 'rv32y']) {
+    const empty = setPerms(fmtId, makeInfiniteCap(fmtId, 1).metaRaw, 0n, true, 1, 0, true).cap;
+    const withLg = togglePerm(fmtId, empty.metaRaw, 0n, true, 1, RVY_PERM_BITS.LG, true).cap;
+    assert.equal(withLg.meta.perms.LG, true, `${fmtId} togglePerm(LG) must enable LG`);
+    assert.equal(withLg.meta.perms.C, true, `${fmtId} togglePerm(LG) must enable prerequisite C`);
+    assert.equal(withLg.meta.perms.R, true, `${fmtId} togglePerm(LG) must enable prerequisite R`);
+    if (fmtId === 'rv32y') {
+      assert.equal(withLg.meta.perms.LM, true, 'rv32y togglePerm(LG) must enable prerequisite LM');
+    }
+
+    const withSl = togglePerm(fmtId, empty.metaRaw, 0n, true, 1, RVY_PERM_BITS.SL, true).cap;
+    assert.equal(withSl.meta.perms.SL, true, `${fmtId} togglePerm(SL) must enable SL`);
+    assert.equal(withSl.meta.perms.C, true, `${fmtId} togglePerm(SL) must enable prerequisite C`);
+    assert.equal(withSl.meta.perms.W, true, `${fmtId} togglePerm(SL) must enable prerequisite W`);
+    if (fmtId === 'rv32y') {
+      assert.equal(withSl.meta.perms.R, true, 'rv32y togglePerm(SL) must enable prerequisite R');
+      assert.equal(withSl.meta.perms.LM, true, 'rv32y togglePerm(SL) must enable prerequisite LM');
+    }
+
+    const dropC = togglePerm(fmtId, withLg.metaRaw, 0n, true, 1, RVY_PERM_BITS.C, false).cap;
+    assert.equal(dropC.meta.perms.C, false, `${fmtId} togglePerm(C, false) clears C`);
+    assert.equal(dropC.meta.perms.LG, false, `${fmtId} togglePerm(C, false) drops dependent LG`);
+  }
+
+  const cc128Inf = makeInfiniteCap('cc128', 1);
+  const cc128Off = togglePerm('cc128', cc128Inf.metaRaw, 0n, true, 1, CC128_PERM_BITS.find(p => p.key === 'X').mask, false).cap;
+  assert.equal(cc128Off.meta.perms.X, false);
+  const mInf = makeInfiniteCap('cc128m', 1);
+  const mOff = togglePerm('cc128m', mInf.metaRaw, 0n, true, 1, CC128M_PERM_BITS.find(p => p.key === 'Exec').mask, false).cap;
+  assert.equal(mOff.meta.perms.Exec, false);
 }
 
 // 1. Infinite capabilities across all 4 formats
