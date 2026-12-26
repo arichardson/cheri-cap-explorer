@@ -40,6 +40,7 @@
         <option value="oob">Preset: OOB (Rep)</option>
         <option value="sentry">Preset: Sentry Code</option>
         <option value="malformed">Preset: Malformed</option>
+        <option value="custom" hidden>Preset: Custom</option>
       </select>
       <label id="zylevels1-wrap" class="tb-check" title="Toggle Zylevels1 extension (lvbits=1 enables G, LG, SL; lvbits=0 reserves them as 0)">
         <input id="zylevels1-toggle" type="checkbox" checked />
@@ -55,7 +56,7 @@
           <span class="wasm-dot" aria-hidden="true"></span>
           <span id="engine-badge">WASM · loading…</span>
         </span>
-        <button type="button" id="share-link-btn" class="icon-btn" title="Copy permalink with current capability state">
+        <button type="button" id="share-link-btn" class="icon-btn" aria-label="Copy share link" title="Copy permalink with current capability state">
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
           <span id="share-link-text">Share link</span>
         </button>
@@ -106,6 +107,7 @@
       </button>
 
       <div id="status-bar" class="telemetry-inline" aria-live="polite"></div>
+      <div id="cap-hex-error" class="inline-error hidden" role="alert"></div>
     </div>
 
     <div id="sr-status" class="visually-hidden" role="status" aria-live="polite" aria-atomic="true"></div>
@@ -128,7 +130,7 @@
               <table class="ledger" aria-label="Decoded capability bounds">
                 <tbody id="decoded-grid"></tbody>
               </table>
-              <div id="math-grid" class="math-strip" aria-label="Concentrate encoding internals"></div>
+              <div id="math-grid" class="math-strip" aria-label="Capability encoding internals"></div>
             </div>
 
             <div id="perms-section" class="perms-section" data-link-key="perms">
@@ -162,7 +164,7 @@
               <span class="legend-item"><span class="legend-swatch sw-inbounds" aria-hidden="true"></span>In bounds</span>
               <span class="legend-item"><span class="legend-swatch sw-oob" aria-hidden="true"></span>Representable (OOB)</span>
               <span class="legend-item"><span class="legend-swatch sw-unrep" aria-hidden="true"></span>Unrepresentable (tag cleared)</span>
-              <span class="legend-hint">Drag bar or use ← → to step by granule</span>
+              <span class="legend-hint"><span class="meta-desktop">Drag bar or use ← → to step by granule</span><span class="meta-mobile">Drag bar to move address</span></span>
             </div>
           </div>
         </section>
@@ -177,7 +179,7 @@
           <div class="pane-hdr">
             <span class="pane-title">Simulate instruction effects</span>
             <div class="btn-row">
-              <button type="button" id="sim-reset-btn" class="btn btn-sm" title="Reset to Infinite capability">Reset</button>
+              <button type="button" id="sim-reset-btn" class="btn btn-sm" title="Load Infinite capability and reset trace">Infinite</button>
               <button type="button" id="sim-clear-log-btn" class="btn btn-sm" title="Clear trace keeping current capability as #0">Clear</button>
             </div>
           </div>
@@ -190,7 +192,7 @@
             </form>
             <div id="sim-cmd-error" class="sim-error hidden" role="alert"></div>
             <div id="sim-quick-chips" class="sim-quick-row" role="group" aria-label="Example instructions"></div>
-            <div id="sim-trace-wrap" class="sim-trace-wrap">
+            <div id="sim-trace-wrap" class="sim-trace-wrap" tabindex="0" role="region" aria-label="Instruction execution trace">
               <table class="trace-table" aria-label="Instruction execution trace">
                 <thead>
                   <tr>
@@ -229,10 +231,11 @@
                   <input id="bld-len" type="text" value="0x12345" spellcheck="false" />
                 </div>
                 <div class="btn-row">
-                  <button type="button" id="bld-apply-exact" class="btn btn-primary" title="Apply exact bounds (detags if imprecise)">SCBNDS</button>
-                  <button type="button" id="bld-apply-round" class="btn" title="Apply rounded representable bounds">SCBNDSR</button>
+                  <button type="button" id="bld-apply-exact" class="btn btn-primary" title="Apply exact bounds to active capability (detags if imprecise)">Apply SCBNDS</button>
+                  <button type="button" id="bld-apply-round" class="btn" title="Apply rounded representable bounds to active capability">Apply SCBNDSR</button>
                 </div>
               </div>
+              <div id="bld-error" class="sim-error hidden" role="alert" style="margin-bottom:8px"></div>
               <div id="bld-results" class="stat-strip"></div>
               <div class="svg-wrap">
                 <svg id="sweep-svg" viewBox="0 0 820 175" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Alignment granularity curve vs allocation size"></svg>
@@ -255,6 +258,7 @@
                     <input id="diff-ref-addr" type="text" spellcheck="false" />
                   </div>
                 </div>
+                <div id="diff-error" class="sim-error hidden" role="alert"></div>
                 <div id="diff-output" class="diff-box"></div>
 
                 <div class="divider-top stack-sm">
@@ -264,7 +268,7 @@
                   </div>
                   <label for="dump-input" class="visually-hidden">Paste register dump lines</label>
                   <textarea id="dump-input" rows="3" spellcheck="false" placeholder="cra 0x0000000000000000 0x0000000080001000 tag=1"></textarea>
-                  <div class="table-wrapper">
+                  <div class="table-wrapper" tabindex="0" role="region" aria-label="Decoded register dump">
                     <table class="cap-table">
                       <thead>
                         <tr>
@@ -274,7 +278,7 @@
                           <th scope="col">Base .. Top</th>
                           <th scope="col">Len</th>
                           <th scope="col">Perms</th>
-                          <th scope="col"></th>
+                          <th scope="col">Action</th>
                         </tr>
                       </thead>
                       <tbody id="dump-tbody"></tbody>

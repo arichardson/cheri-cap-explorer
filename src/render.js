@@ -10,6 +10,7 @@ import {
   parseNumInput,
   permSummaryString,
   setBits,
+  setFieldError,
 } from './format.js';
 import {
   RV64Y_PERMS,
@@ -214,6 +215,7 @@ export function renderFieldEditor(cap, state, onChange) {
   const ed = document.getElementById('field-editor');
   if (!ed) return;
   if (!state.selectedFieldId) {
+    delete ed.dataset.fieldId;
     ed.classList.add('hidden');
     ed.innerHTML = '';
     return;
@@ -222,18 +224,39 @@ export function renderFieldEditor(cap, state, onChange) {
   const f = fields.find(x => x.id === state.selectedFieldId && x.hi > x.lo);
   if (!f) {
     state.selectedFieldId = null;
+    delete ed.dataset.fieldId;
     ed.classList.add('hidden');
     ed.innerHTML = '';
     return;
   }
 
-  const prevFocus = document.activeElement;
-  const restoreEdBit = prevFocus?.closest?.('#field-editor') && prevFocus.dataset?.bit ? prevFocus.dataset.bit : null;
-  const restoreHex = prevFocus?.id === 'fld-ed-hex';
-
   const width = f.hi - f.lo + 1;
   const maxVal = (1n << BigInt(width)) - 1n;
   const curVal = getBits(cap.metaRaw, f.hi, f.lo);
+  const titleText = `${f.name} (bits ${f.hi}:${f.lo}) = 0x${curVal.toString(16)}`;
+  const sameField = ed.dataset.fieldId === f.id && ed.querySelector('#fld-ed-hex');
+
+  if (sameField) {
+    const titleEl = ed.querySelector('.fld-ed-title');
+    if (titleEl) titleEl.textContent = titleText;
+    const descEl = ed.querySelector('.fld-ed-desc');
+    if (descEl) descEl.textContent = ` · ${f.desc}`;
+    const hexEl = document.getElementById('fld-ed-hex');
+    if (hexEl && document.activeElement !== hexEl) {
+      hexEl.value = `0x${curVal.toString(16)}`;
+      setFieldError(hexEl, document.getElementById('fld-ed-error'), null);
+    }
+    ed.querySelectorAll('.fld-ed-bit button').forEach(btn => {
+      const bit = Number(btn.dataset.bit);
+      const bitVal = Number((cap.metaRaw >> BigInt(bit)) & 1n);
+      btn.textContent = String(bitVal);
+      btn.setAttribute('aria-pressed', bitVal ? 'true' : 'false');
+      btn.setAttribute('aria-label', `Bit ${bit} of ${f.name}, value ${bitVal}`);
+    });
+    ed.dataset.curVal = curVal.toString();
+    ed.dataset.maxVal = maxVal.toString();
+    return;
+  }
 
   let bitsHtml = '';
   for (let bit = f.hi; bit >= f.lo; bit--) {
@@ -245,14 +268,20 @@ export function renderFieldEditor(cap, state, onChange) {
       </div>`;
   }
 
+  ed.dataset.fieldId = f.id;
+  ed.dataset.curVal = curVal.toString();
+  ed.dataset.maxVal = maxVal.toString();
   ed.classList.remove('hidden');
   ed.innerHTML = `
     <div class="fld-ed-hdr">
       <div>
-        <span class="fld-ed-title">${escapeHtml(f.name)} (bits ${f.hi}:${f.lo}) = 0x${curVal.toString(16)}</span>
+        <span class="fld-ed-title">${escapeHtml(titleText)}</span>
         <span class="fld-ed-desc"> · ${escapeHtml(f.desc)}</span>
       </div>
-      <button type="button" id="fld-ed-close" class="btn btn-sm">Close</button>
+      <div class="fld-ed-actions">
+        <span class="fld-ed-hint meta-desktop">Enter to apply · Esc to close</span>
+        <button type="button" id="fld-ed-close" class="btn btn-sm">Close</button>
+      </div>
     </div>
     <form id="fld-ed-form" class="fld-ed-form">
       <button type="button" id="fld-ed-dec" class="btn fld-ed-step" aria-label="Decrement field value">−</button>
@@ -260,12 +289,14 @@ export function renderFieldEditor(cap, state, onChange) {
       <input id="fld-ed-hex" type="text" value="0x${curVal.toString(16)}" spellcheck="false" autocomplete="off" />
       <button type="button" id="fld-ed-inc" class="btn fld-ed-step" aria-label="Increment field value">+</button>
     </form>
+    <div id="fld-ed-error" class="inline-error hidden" role="alert"></div>
     <div class="fld-ed-bits" role="group" aria-label="Individual bits for ${escapeHtml(f.name)}">${bitsHtml}</div>
   `;
 
   const closeEditor = () => {
     const prevId = state.selectedFieldId;
     state.selectedFieldId = null;
+    delete ed.dataset.fieldId;
     ed.classList.add('hidden');
     ed.innerHTML = '';
     document.querySelectorAll('#bit-ribbon .fld-hdr').forEach(h => {
@@ -286,20 +317,30 @@ export function renderFieldEditor(cap, state, onChange) {
   };
 
   const applyFieldVal = (next) => {
-    const masked = next & maxVal;
+    const activeMax = BigInt(ed.dataset.maxVal || maxVal.toString());
+    const masked = next & activeMax;
     state.metaRaw = setBits(state.metaRaw, f.hi, f.lo, masked);
     onChange();
   };
 
-  document.getElementById('fld-ed-dec').addEventListener('click', () => applyFieldVal(curVal - 1n));
-  document.getElementById('fld-ed-inc').addEventListener('click', () => applyFieldVal(curVal + 1n));
+  const stepFieldVal = (delta) => {
+    const activeCur = BigInt(ed.dataset.curVal || '0');
+    applyFieldVal(activeCur + delta);
+  };
+
+  document.getElementById('fld-ed-dec').addEventListener('click', () => stepFieldVal(-1n));
+  document.getElementById('fld-ed-inc').addEventListener('click', () => stepFieldVal(1n));
 
   const hexEl = document.getElementById('fld-ed-hex');
+  const errEl = document.getElementById('fld-ed-error');
   const formEl = document.getElementById('fld-ed-form');
   hexEl.addEventListener('input', () => {
     const parsed = parseNumInput(hexEl.value);
-    hexEl.toggleAttribute('aria-invalid', parsed === null);
-    if (parsed === null) return;
+    if (parsed === null) {
+      setFieldError(hexEl, errEl, 'Enter a valid hex or decimal value (e.g. 0x5 or 5).');
+      return;
+    }
+    setFieldError(hexEl, errEl, null);
     applyFieldVal(parsed);
   });
   hexEl.addEventListener('keydown', (e) => {
@@ -312,8 +353,11 @@ export function renderFieldEditor(cap, state, onChange) {
   formEl.addEventListener('submit', (e) => {
     e.preventDefault();
     const parsed = parseNumInput(hexEl.value);
-    hexEl.toggleAttribute('aria-invalid', parsed === null);
-    if (parsed === null) return;
+    if (parsed === null) {
+      setFieldError(hexEl, errEl, 'Enter a valid hex or decimal value (e.g. 0x5 or 5).');
+      return;
+    }
+    setFieldError(hexEl, errEl, null);
     applyFieldVal(parsed);
   });
 
@@ -323,12 +367,6 @@ export function renderFieldEditor(cap, state, onChange) {
       onChange();
     });
   });
-
-  if (restoreEdBit !== null) {
-    ed.querySelector(`.fld-ed-bit button[data-bit="${restoreEdBit}"]`)?.focus({ preventScroll: true });
-  } else if (restoreHex) {
-    hexEl.focus({ preventScroll: true });
-  }
 }
 
 export function getRulerLayout(svg) {
@@ -372,7 +410,9 @@ export function renderRepDiagram(cap, state, sliderAnchor) {
   const zoom = state.boundsZoom === 'bounds' ? 'bounds' : 'region';
   const { viewW, x0, barW, capW, compact } = getRulerLayout(svg);
 
+  const legendEl = document.querySelector('#pane-bounds .ruler-legend');
   if (b.malformed) {
+    legendEl?.classList.add('hidden');
     svg.setAttribute('viewBox', `0 0 ${viewW} 80`);
     svg.setAttribute('aria-valuetext', 'Malformed bounds');
     geomEl.textContent = 'malformed bounds';
@@ -380,6 +420,7 @@ export function renderRepDiagram(cap, state, sliderAnchor) {
       <text x="${viewW / 2}" y="44" text-anchor="middle" fill="var(--err)" font-size="11.5" font-weight="600" class="mono">Malformed bounds — region undefined</text>`;
     return;
   }
+  legendEl?.classList.remove('hidden');
 
   const refMin = sliderAnchor ? sliderAnchor.repMin : b.repMin;
   const span = sliderAnchor ? sliderAnchor.span : (b.repSpan > 0n ? b.repSpan : fmt.maxTop);
@@ -451,7 +492,7 @@ export function renderRepDiagram(cap, state, sliderAnchor) {
     const tEst = tTxt.length * charW;
     let bLabelX = Math.max(x0, Math.min(xEnd - bEst, bx));
     let tLabelX = Math.max(x0, Math.min(xEnd - tEst, tx - tEst));
-    const btSameLine = !compact && Math.abs((bLabelX + bEst) - tLabelX) > 12 && tLabelX >= bLabelX;
+    const btSameLine = !compact && (tLabelX - (bLabelX + bEst)) >= 12;
     if (!btSameLine) {
       bLabelX = Math.max(x0, Math.min(xEnd - Math.max(bEst, tEst), bx));
       tLabelX = bLabelX;
@@ -512,6 +553,8 @@ export function renderRepDiagram(cap, state, sliderAnchor) {
     while (dispLen / step > maxTicks) step *= 2n;
     const minorStep = gran > 0n ? gran : 1n;
     const drawMinor = dispLen / minorStep <= (compact ? 32n : 64n) && minorStep < step;
+    const needEndTick = dispLen % step !== 0n;
+    const minEndGap = compact ? 48 : 58;
 
     let ticksHtml = '';
     if (drawMinor) {
@@ -523,11 +566,13 @@ export function renderRepDiagram(cap, state, sliderAnchor) {
     for (let off = 0n; off <= dispLen; off += step) {
       const tickX = x0 + fracOf(off, dispLen) * barW;
       const anchor = off === 0n ? 'start' : (off === dispLen ? 'end' : 'middle');
-      ticksHtml += `
-        <line x1="${tickX.toFixed(1)}" y1="${barY + barH}" x2="${tickX.toFixed(1)}" y2="${barY + barH + 6}" stroke="var(--rule-strong)"/>
-        <text x="${tickX.toFixed(1)}" y="${barY + barH + 17}" text-anchor="${anchor}" fill="var(--ink-muted)" font-size="${fontTick}" class="mono">${fmtTickOffset(off)}</text>`;
+      const skipLabel = needEndTick && off > 0n && (xEnd - tickX) < minEndGap;
+      ticksHtml += `<line x1="${tickX.toFixed(1)}" y1="${barY + barH}" x2="${tickX.toFixed(1)}" y2="${barY + barH + 6}" stroke="var(--rule-strong)"/>`;
+      if (!skipLabel) {
+        ticksHtml += `<text x="${tickX.toFixed(1)}" y="${barY + barH + 17}" text-anchor="${anchor}" fill="var(--ink-muted)" font-size="${fontTick}" class="mono">${fmtTickOffset(off)}</text>`;
+      }
     }
-    if (dispLen % step !== 0n) {
+    if (needEndTick) {
       ticksHtml += `
         <line x1="${xEnd}" y1="${barY + barH}" x2="${xEnd}" y2="${barY + barH + 6}" stroke="var(--rule-strong)"/>
         <text x="${xEnd}" y="${barY + barH + 17}" text-anchor="end" fill="var(--ink-muted)" font-size="${fontTick}" class="mono">${fmtTickOffset(dispLen)}</text>`;
@@ -736,20 +781,34 @@ export function renderInspector(cap, state, onChange) {
   const prevFocusKey = (prevFocusEl && permsEl.contains(prevFocusEl) && prevFocusEl.dataset?.permKey)
     ? prevFocusEl.dataset.permKey
     : null;
-  const bindPermHint = (defaultText) => {
+  const bindPermHint = (defaultText, inputEl, invalidMsg) => {
     const hintEl = document.getElementById('perm-hint');
     if (!hintEl) return;
+    hintEl.classList.remove('is-err');
     hintEl.textContent = defaultText;
     permsEl.querySelectorAll('.perm-chip').forEach(btn => {
       const show = () => {
+        if (hintEl.classList.contains('is-err')) return;
         if (btn.dataset.desc) hintEl.textContent = btn.dataset.desc;
       };
-      const reset = () => { hintEl.textContent = defaultText; };
+      const reset = () => {
+        if (hintEl.classList.contains('is-err')) return;
+        hintEl.textContent = defaultText;
+      };
       btn.addEventListener('mouseenter', show);
       btn.addEventListener('focus', show);
       btn.addEventListener('mouseleave', reset);
       btn.addEventListener('blur', reset);
     });
+    if (inputEl) {
+      inputEl.addEventListener('input', () => {
+        const parsed = parseNumInput(inputEl.value);
+        const bad = parsed === null;
+        inputEl.setAttribute('aria-invalid', String(bad));
+        hintEl.classList.toggle('is-err', bad);
+        hintEl.textContent = bad ? invalidMsg : defaultText;
+      });
+    }
   };
 
   if (state.fmtId === 'rv64y' || state.fmtId === 'rv32y') {
@@ -807,7 +866,8 @@ export function renderInspector(cap, state, onChange) {
     const defaultHint = lv
       ? 'Dashed chips require prerequisite permissions (checked via C legalize_permissions)'
       : 'lvbits=0: LG, SL, G reserved · dashed chips require prerequisite permissions';
-    bindPermHint(defaultHint);
+    const sdpEl = document.getElementById('rvy-sdp-input');
+    bindPermHint(defaultHint, sdpEl, `Enter a valid hex or decimal SDP value (0x0–${sdpMax}).`);
 
     permsEl.querySelectorAll('.perm-chip[data-perm-key]').forEach(btn => {
       if (btn.id === 'rvy-gl-chip') return;
@@ -824,9 +884,8 @@ export function renderInspector(cap, state, onChange) {
       onChange();
     });
 
-    document.getElementById('rvy-sdp-input')?.addEventListener('change', e => {
+    sdpEl?.addEventListener('change', e => {
       const parsed = parseNumInput(e.target.value);
-      e.target.toggleAttribute('aria-invalid', parsed === null);
       if (parsed === null) return;
       state.metaRaw = setSwPerms(state.fmtId, state.metaRaw, state.addr, state.tag, lv, Number(parsed & BigInt(FORMATS[state.fmtId].upermsAll))).cap.metaRaw;
       onChange();
@@ -859,7 +918,8 @@ export function renderInspector(cap, state, onChange) {
         </label>
       </div>
       <div id="perm-hint" class="perm-hint"></div>`;
-    bindPermHint('Hover a permission chip for its Morello bit name');
+    const tbiEl = document.getElementById('morello-tbi-input');
+    bindPermHint('Tap or hover a permission chip for its Morello bit name', tbiEl, 'Enter a valid hex or decimal TBI byte (0x00–0xff).');
 
     permsEl.querySelectorAll('.perm-chip[data-mask]').forEach(btn => {
       btn.addEventListener('click', () => {
@@ -869,9 +929,8 @@ export function renderInspector(cap, state, onChange) {
         onChange();
       });
     });
-    document.getElementById('morello-tbi-input')?.addEventListener('change', e => {
+    tbiEl?.addEventListener('change', e => {
       const parsed = parseNumInput(e.target.value);
-      e.target.toggleAttribute('aria-invalid', parsed === null);
       if (parsed === null) return;
       const shift = BigInt(fmt.xlen - fmt.flagBits);
       const tbiMask = (1n << BigInt(fmt.flagBits)) - 1n;
@@ -892,7 +951,8 @@ export function renderInspector(cap, state, onChange) {
         </label>
       </div>
       <div id="perm-hint" class="perm-hint"></div>`;
-    bindPermHint('Hover a permission chip for its CHERI-128 bit name');
+    const upEl = document.getElementById('cc128-up-input');
+    bindPermHint('Tap or hover a permission chip for its CHERI-128 bit name', upEl, `Enter a valid hex or decimal U value (0x0–0x${fmt.upermsAll.toString(16)}).`);
 
     permsEl.querySelectorAll('.perm-chip[data-mask]').forEach(btn => {
       btn.addEventListener('click', () => {
@@ -902,9 +962,8 @@ export function renderInspector(cap, state, onChange) {
         onChange();
       });
     });
-    document.getElementById('cc128-up-input')?.addEventListener('change', e => {
+    upEl?.addEventListener('change', e => {
       const parsed = parseNumInput(e.target.value);
-      e.target.toggleAttribute('aria-invalid', parsed === null);
       if (parsed === null) return;
       state.metaRaw = setSwPerms('cc128', state.metaRaw, state.addr, state.tag, 1, Number(parsed & BigInt(FORMATS.cc128.upermsAll))).cap.metaRaw;
       onChange();
@@ -920,11 +979,25 @@ export function renderBuilder(state) {
   const fmt = FORMATS[state.fmtId];
   const baseEl = document.getElementById('bld-base');
   const lenEl = document.getElementById('bld-len');
+  const errEl = document.getElementById('bld-error');
+  const resultsEl = document.getElementById('bld-results');
+  const exactBtn = document.getElementById('bld-apply-exact');
+  const roundBtn = document.getElementById('bld-apply-round');
   const parsedBase = parseNumInput(baseEl.value);
   const parsedLen = parseNumInput(lenEl.value);
-  baseEl.toggleAttribute('aria-invalid', parsedBase === null);
-  lenEl.toggleAttribute('aria-invalid', parsedLen === null);
-  if (parsedBase === null || parsedLen === null) return;
+  const baseErr = parsedBase === null ? 'Invalid base address (use hex, decimal, or 4K/1M suffix).' : null;
+  const lenErr = parsedLen === null || parsedLen < 0n ? 'Invalid length (must be non-negative hex, decimal, or 4K/1M suffix).' : null;
+  setFieldError(baseEl, null, baseErr);
+  setFieldError(lenEl, null, lenErr);
+  const errMsg = [baseErr, lenErr].filter(Boolean).join(' ');
+  if (errEl) {
+    errEl.textContent = errMsg;
+    errEl.classList.toggle('hidden', !errMsg);
+  }
+  resultsEl?.classList.toggle('is-stale', Boolean(errMsg));
+  if (exactBtn) exactBtn.disabled = Boolean(errMsg);
+  if (roundBtn) roundBtn.disabled = Boolean(errMsg);
+  if (errMsg) return;
   const reqBase = parsedBase & fmt.addrMask;
   const reqLen = parsedLen;
   const enc = computeBoundsEncoding(state.fmtId, reqBase, reqLen, state.lvbits);
@@ -1016,11 +1089,11 @@ export function renderSimTrace(state, onSelectStep) {
       : '';
     return `
       <tr class="${rowCls}" data-step="${idx}">
-        <td><button type="button" class="trace-step-btn" data-step="${idx}" aria-label="Restore step ${entry.step}">#${entry.step}</button></td>
-        <td>${escapeHtml(entry.cmd)}</td>
-        <td class="${entry.addrChanged ? 'cell-changed' : ''}">${escapeHtml(entry.addrText)}</td>
-        <td class="${entry.boundsChanged ? 'cell-changed' : ''}">${escapeHtml(entry.boundsText)}</td>
-        <td>${tagTxt}</td>
+        <td data-label="Step"><button type="button" class="trace-step-btn" data-step="${idx}" aria-label="Restore step ${entry.step}">#${entry.step}</button></td>
+        <td data-label="Instr">${escapeHtml(entry.cmd)}</td>
+        <td data-label="Addr" class="${entry.addrChanged ? 'cell-changed' : ''}">${escapeHtml(entry.addrText)}</td>
+        <td data-label="Bounds" class="${entry.boundsChanged ? 'cell-changed' : ''}">${escapeHtml(entry.boundsText)}</td>
+        <td data-label="Tag">${tagTxt}</td>
       </tr>${subRow}`;
   }).join('');
 
@@ -1079,7 +1152,7 @@ export function renderBatchDump(state, onInspect) {
   const lines = text.split('\n').map(l => l.trim()).filter(Boolean);
   const tbody = document.getElementById('dump-tbody');
   if (!lines.length) {
-    tbody.innerHTML = '<tr><td colspan="7" class="muted">Paste register lines above or click "Load Sample".</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="7" class="muted">Paste register lines above or click "Load sample".</td></tr>';
     return;
   }
 
@@ -1104,8 +1177,8 @@ export function renderBatchDump(state, onInspect) {
     <tr>
       <th scope="row" class="mono" style="font-weight:600">${escapeHtml(r.reg)}</th>
       <td data-label="Tag" class="mono" style="font-weight:600; color:${r.cap.tag ? 'var(--ok)' : 'var(--err)'}">${r.cap.tag ? '1' : '0'}</td>
-      <td data-label="Address" class="mono">${fmtHex(r.cap.addr, fmt.hexDigits)}</td>
-      <td data-label="Base .. Top" class="mono">${r.cap.bounds.malformed ? 'MALFORMED' : `${fmtHex(r.cap.bounds.base, 8)} .. ${fmtHex(r.cap.bounds.top, 8)}`}</td>
+      <td data-label="Address" class="mono" title="${fmtHex(r.cap.addr, fmt.hexDigits)}">${fmtHex(r.cap.addr, 0)}</td>
+      <td data-label="Base .. Top" class="mono" title="${r.cap.bounds.malformed ? 'MALFORMED' : `${fmtHex(r.cap.bounds.base, fmt.hexDigits)} .. ${fmtHex(r.cap.bounds.top, fmt.hexDigits)}`}">${r.cap.bounds.malformed ? 'MALFORMED' : `${fmtHex(r.cap.bounds.base, 0)}..${fmtHex(r.cap.bounds.top, 0)}`}</td>
       <td data-label="Length" class="mono">${fmtBytes(r.cap.bounds.length)}</td>
       <td data-label="Perms" class="mono">${escapeHtml(permSummaryString(r.cap, state.lvbits))}${r.cap.meta.sealed ? ' [SEALED]' : ''}</td>
       <td data-label="Action"><button type="button" class="btn btn-sm load-dump-btn" data-idx="${i}" aria-label="Inspect ${escapeHtml(r.reg)}">Inspect</button></td>

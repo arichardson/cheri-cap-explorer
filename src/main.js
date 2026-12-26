@@ -7,6 +7,7 @@ import {
   formatCapText,
   parseCapHexInput,
   parseNumInput,
+  setFieldError,
 } from './format.js';
 import {
   getRulerLayout,
@@ -53,6 +54,8 @@ const state = {
   tag: true,
   refMetaRaw: 0n,
   refAddr: 0n,
+  activePreset: 'stack',
+  presetSnapshot: null,
   selectedFieldId: null,
   boundsZoom: 'region',
   simLog: [],
@@ -64,6 +67,7 @@ let sliderAnchor = null;
 let booted = false;
 let hashTimer = null;
 let cmdHistoryIdx = -1;
+let dumpUserEdited = false;
 
 function announce(msg) {
   const el = document.getElementById('sr-status');
@@ -101,6 +105,7 @@ function applyHashState(hashStr) {
   state.metaRaw = parsed.metaRaw & fmt.metaMask;
   state.addr = parsed.addr & fmt.addrMask;
   state.tag = parsed.tag;
+  state.presetSnapshot = null;
   const lvCb = document.getElementById('zylevels1-toggle');
   if (lvCb) lvCb.checked = Boolean(state.lvbits);
   const lvLbl = document.querySelector('#zylevels1-wrap .mono');
@@ -110,6 +115,7 @@ function applyHashState(hashStr) {
   const inf = makeInfiniteCap(state.fmtId, state.lvbits);
   state.refMetaRaw = inf.metaRaw;
   state.refAddr = 0n;
+  setFieldError(document.getElementById('cap-hex-input'), document.getElementById('cap-hex-error'), null);
   renderAll();
   seedSimLog(currentCap(), 'initial');
   refreshSimQuickChips();
@@ -191,7 +197,12 @@ function runSimCommand(rawLine) {
   state.addr = res.next.addr;
   state.tag = res.next.tag;
 
-  const nextStep = state.simLog.length;
+  const nextStep = (state.simActiveStep >= 0 && state.simActiveStep < state.simLog.length - 1)
+    ? state.simActiveStep + 1
+    : state.simLog.length;
+  if (nextStep < state.simLog.length) {
+    state.simLog = state.simLog.slice(0, nextStep);
+  }
   state.simLog.push({
     step: nextStep,
     cmd: parsed.cmd,
@@ -228,6 +239,16 @@ function currentCap() {
   return decodeCapability(state.fmtId, state.metaRaw, state.addr, state.tag, { lvbits: state.lvbits });
 }
 
+function matchesPresetSnapshot() {
+  const snap = state.presetSnapshot;
+  if (!snap) return false;
+  return snap.fmtId === state.fmtId
+    && snap.lvbits === state.lvbits
+    && snap.metaRaw === state.metaRaw
+    && snap.addr === state.addr
+    && snap.tag === state.tag;
+}
+
 function renderAll() {
   const cap = currentCap();
 
@@ -237,8 +258,20 @@ function renderAll() {
   document.querySelectorAll('.fmt-btn').forEach(btn => {
     btn.setAttribute('aria-pressed', String(btn.dataset.fmt === state.fmtId));
   });
+  const presetSel = document.getElementById('preset-select');
+  if (presetSel) {
+    presetSel.value = matchesPresetSnapshot() ? state.activePreset : 'custom';
+  }
   document.getElementById('zylevels1-wrap').classList.toggle('hidden', state.fmtId !== 'rv64y' && state.fmtId !== 'rv32y');
   document.getElementById('cc128-xor-wrap').classList.toggle('hidden', state.fmtId !== 'cc128');
+
+  if (state.simActiveStep >= 0 && state.simLog[state.simActiveStep]) {
+    const activeEntry = state.simLog[state.simActiveStep];
+    if (activeEntry.metaRaw !== state.metaRaw || activeEntry.addr !== state.addr || activeEntry.tag !== state.tag) {
+      state.simActiveStep = -1;
+      renderSimTrace(state, restoreSimStep);
+    }
+  }
 
   const tagBtn = document.getElementById('tag-toggle-btn');
   tagBtn.setAttribute('aria-pressed', String(cap.tag));
@@ -260,8 +293,17 @@ function applyPreset(name) {
   state.metaRaw = preset.metaRaw;
   state.addr = preset.addr;
   state.tag = preset.tag;
+  state.activePreset = name;
+  state.presetSnapshot = {
+    fmtId: state.fmtId,
+    lvbits: state.lvbits,
+    metaRaw: state.metaRaw,
+    addr: state.addr,
+    tag: state.tag,
+  };
   const presetSel = document.getElementById('preset-select');
   if (presetSel) presetSel.value = name;
+  setFieldError(document.getElementById('cap-hex-input'), document.getElementById('cap-hex-error'), null);
   renderAll();
   seedSimLog(currentCap(), 'initial');
   refreshSimQuickChips();
@@ -439,22 +481,98 @@ function wireControls() {
     state.addr = cap.addr;
     state.tag = cap.tag;
     renderAll();
-    if (window.innerWidth <= 960) setMobilePane('decode');
+    if (window.innerWidth <= 960) {
+      setMobilePane('decode');
+      window.scrollTo(0, 0);
+    }
   };
 
+  const loadSampleDump = () => {
+    dumpUserEdited = false;
+    const inf = makeInfiniteCap(state.fmtId, state.lvbits);
+    const fmt = FORMATS[state.fmtId];
+    const lv = state.lvbits ? 1 : 0;
+    const mk = (base, len, addr, permKeys, seal = false, tag = true) => {
+      const enc = computeBoundsEncoding(state.fmtId, base, len, lv);
+      let m = replaceBoundsBits(state.fmtId, inf.metaRaw, enc.boundsBits);
+      m = setPerms(state.fmtId, m, addr, tag, lv, permMask(state.fmtId, permKeys, lv), state.fmtId !== 'cc128m').cap.metaRaw;
+      if (seal) {
+        m = setOtype(state.fmtId, m, addr, tag, lv, OTYPES[state.fmtId].SENTRY, false).cap.metaRaw;
+      }
+      if (state.fmtId === 'cc128' && state.cc128MemXor) m ^= CC128_MEM_XOR_MASK;
+      return `${fmtHex(m, fmt.hexDigits)} ${fmtHex(addr, fmt.hexDigits)} tag=${tag ? 1 : 0}`;
+    };
+    const is32 = state.fmtId === 'rv32y';
+    const isM = state.fmtId === 'cc128m';
+    const isV9 = state.fmtId === 'cc128';
+    const execPerms = isM ? ['R', 'X', 'LC', 'ML', 'Exec', 'G'] : (isV9 ? ['G', 'X', 'R', 'LC'] : ['R', 'X', 'C', 'LM', 'LG', 'G']);
+    const stackPerms = isM ? ['R', 'W', 'LC', 'SC', 'SL', 'ML', 'G'] : (isV9 ? ['G', 'R', 'W', 'LC', 'SC', 'SL'] : ['R', 'W', 'C', 'LM', 'LG', 'SL', 'G']);
+    const dataPerms = isM ? ['R', 'W', 'LC', 'SC', 'ML', 'G'] : (isV9 ? ['G', 'R', 'W', 'LC', 'SC'] : ['R', 'W', 'C', 'LM', 'G']);
+    const dataAddr = fmt.flagBits ? ((0x42n << BigInt(fmt.xlen - fmt.flagBits)) | 0x10000003n) : 0x10000003n;
+    const lines = [
+      `${isM ? 'c30' : 'cra'}   ${mk(is32 ? 0x80000000n : 0x80001000n, 0x4000n, is32 ? 0x80000120n : 0x80001120n, execPerms, true, true)}`,
+      `csp   ${mk(is32 ? 0x7fffe000n : 0x3fffffe000n, 0x2000n, is32 ? 0x7fffff00n : 0x3ffffffe80n, stackPerms, false, true)}`,
+      `${isM ? 'c0' : 'ca0'}   ${mk(0x10000003n, 0x12345n, dataAddr, dataPerms, false, true)}`,
+      `${isM ? 'c1' : 'ca1'}   ${fmtHex(0n, fmt.hexDigits)} ${fmtHex(0n, fmt.hexDigits)} tag=0`,
+    ];
+    document.getElementById('dump-input').value = lines.join('\n');
+    renderBatchDump(state, inspectDumpCap);
+  };
+
+  const switchFormat = (fmtId) => {
+    state.fmtId = fmtId;
+    state.selectedFieldId = null;
+    const fmt = FORMATS[fmtId];
+
+    const simInputEl = document.getElementById('sim-cmd-input');
+    const simErrEl = document.getElementById('sim-cmd-error');
+    if (simInputEl) {
+      simInputEl.value = '';
+      simInputEl.removeAttribute('aria-invalid');
+    }
+    if (simErrEl) {
+      simErrEl.textContent = '';
+      simErrEl.classList.add('hidden');
+    }
+
+    const bldBaseEl = document.getElementById('bld-base');
+    const bldLenEl = document.getElementById('bld-len');
+    if (bldBaseEl && bldLenEl) {
+      const curBaseStr = bldBaseEl.value.trim().toLowerCase();
+      const parsedBase = parseNumInput(curBaseStr);
+      const isDefaultBase = curBaseStr === '0x0000000010000003' || curBaseStr === '0x10000003';
+      if (isDefaultBase || parsedBase === null || parsedBase > fmt.addrMask) {
+        bldBaseEl.value = fmtId === 'rv32y' ? '0x10000003' : '0x0000000010000003';
+        if (isDefaultBase) {
+          bldLenEl.value = fmtId === 'rv32y' ? '0x5555' : '0x12345';
+        }
+      }
+    }
+
+    const diffErrEl = document.getElementById('diff-error');
+    if (diffErrEl) {
+      diffErrEl.textContent = '';
+      diffErrEl.classList.add('hidden');
+    }
+
+    const inf = makeInfiniteCap(state.fmtId, state.lvbits);
+    state.refMetaRaw = inf.metaRaw;
+    state.refAddr = 0n;
+    applyPreset('stack');
+    if (!dumpUserEdited) loadSampleDump();
+    else renderBatchDump(state, inspectDumpCap);
+  };
+
+  window.__cheriSwitchFormat = switchFormat;
+
   document.querySelectorAll('.fmt-btn').forEach(btn => {
-    btn.addEventListener('click', () => {
-      state.fmtId = btn.dataset.fmt;
-      state.selectedFieldId = null;
-      applyPreset('stack');
-      const inf = makeInfiniteCap(state.fmtId, state.lvbits);
-      state.refMetaRaw = inf.metaRaw;
-      state.refAddr = 0n;
-      renderAll();
-    });
+    btn.addEventListener('click', () => switchFormat(btn.dataset.fmt));
   });
 
-  document.getElementById('preset-select')?.addEventListener('change', e => applyPreset(e.target.value));
+  document.getElementById('preset-select')?.addEventListener('change', e => {
+    if (e.target.value === 'custom') return;
+    applyPreset(e.target.value);
+  });
 
   document.getElementById('zylevels1-toggle').addEventListener('change', e => {
     state.lvbits = e.target.checked ? 1 : 0;
@@ -476,24 +594,47 @@ function wireControls() {
   const capHexInput = document.getElementById('cap-hex-input');
   const capHexWrap = document.getElementById('cap-hex-wrap');
   const capHexOverlay = document.getElementById('cap-hex-overlay');
+  const capHexErr = document.getElementById('cap-hex-error');
   capHexInput.addEventListener('scroll', () => {
     if (capHexOverlay) capHexOverlay.scrollLeft = capHexInput.scrollLeft;
   });
   capHexInput.addEventListener('input', () => {
     const fmt = FORMATS[state.fmtId];
     const parsed = parseCapHexInput(capHexInput.value, fmt);
-    capHexInput.toggleAttribute('aria-invalid', parsed === null);
     if (capHexOverlay) capHexOverlay.scrollLeft = capHexInput.scrollLeft;
     if (parsed === null) {
+      setFieldError(capHexInput, capHexErr, 'Invalid hex — use 0x<hi>_<lo> or full hex digits');
       capHexWrap?.classList.add('is-raw');
       return;
     }
+    setFieldError(capHexInput, capHexErr, null);
     state.metaRaw = (state.fmtId === 'cc128' && state.cc128MemXor) ? (parsed.hi ^ CC128_MEM_XOR_MASK) : parsed.hi;
     state.addr = parsed.lo;
     renderAll();
   });
+  capHexInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      const parsed = parseCapHexInput(capHexInput.value, FORMATS[state.fmtId]);
+      if (parsed === null) {
+        e.preventDefault();
+        setFieldError(capHexInput, capHexErr, 'Invalid hex — use 0x<hi>_<lo> or full hex digits');
+        return;
+      }
+      e.preventDefault();
+      setFieldError(capHexInput, capHexErr, null);
+      capHexInput.blur();
+      renderRegBar(currentCap(), state);
+    } else if (e.key === 'Escape') {
+      setFieldError(capHexInput, capHexErr, null);
+      capHexInput.blur();
+      renderRegBar(currentCap(), state);
+    }
+  });
   capHexInput.addEventListener('blur', () => {
+    const wasInvalid = capHexInput.getAttribute('aria-invalid') === 'true';
+    setFieldError(capHexInput, capHexErr, null);
     renderRegBar(currentCap(), state);
+    if (wasInvalid) announce('Reverted invalid hex');
   });
 
   document.querySelectorAll('[data-bounds-zoom]').forEach(btn => {
@@ -548,30 +689,68 @@ function wireControls() {
     }
   });
 
+  const applyBuilderBounds = (exact, btnEl) => {
+    const fmt = FORMATS[state.fmtId];
+    const baseEl = document.getElementById('bld-base');
+    const lenEl = document.getElementById('bld-len');
+    const parsedBase = parseNumInput(baseEl.value);
+    const parsedLen = parseNumInput(lenEl.value);
+    if (parsedBase === null) {
+      renderBuilder(state);
+      baseEl.focus();
+      return;
+    }
+    if (parsedLen === null || parsedLen < 0n) {
+      renderBuilder(state);
+      lenEl.focus();
+      return;
+    }
+    const prev = currentCap();
+    const prevBounds = fmtTraceBounds(prev);
+    const base = parsedBase & fmt.addrMask;
+    const enc = computeBoundsEncoding(state.fmtId, base, parsedLen, state.lvbits);
+    state.addr = base;
+    state.metaRaw = replaceBoundsBits(state.fmtId, state.metaRaw, enc.boundsBits);
+    if (exact && !enc.exact) state.tag = false;
+    const next = currentCap();
+    const nextBounds = fmtTraceBounds(next);
+    const tagCleared = Boolean(prev.tag && !next.tag);
+    const nextStep = (state.simActiveStep >= 0 && state.simActiveStep < state.simLog.length - 1)
+      ? state.simActiveStep + 1
+      : state.simLog.length;
+    if (nextStep < state.simLog.length) {
+      state.simLog = state.simLog.slice(0, nextStep);
+    }
+    const opLabel = exact ? 'SCBNDS' : 'SCBNDSR';
+    state.simLog.push({
+      step: nextStep,
+      cmd: `${opLabel} ${fmtHex(base, 0)}, ${fmtHex(parsedLen, 0)}`,
+      metaRaw: next.metaRaw,
+      addr: next.addr,
+      tag: next.tag,
+      addrText: fmtHex(next.addr, 0),
+      boundsText: nextBounds,
+      addrChanged: next.addr !== prev.addr,
+      boundsChanged: nextBounds !== prevBounds,
+      tagCleared,
+      effect: tagCleared
+        ? `Inexact bounds (align 2^${enc.alignBits}): SCBNDS cleared tag`
+        : `${enc.exact ? 'Exact' : 'Rounded'} bounds applied (E=${enc.E})`,
+    });
+    state.simActiveStep = nextStep;
+    renderSimTrace(state, restoreSimStep);
+    renderAll();
+    announce(`Applied ${opLabel} bounds to active capability`);
+    if (btnEl) {
+      const orig = exact ? 'Apply SCBNDS' : 'Apply SCBNDSR';
+      btnEl.textContent = 'Applied';
+      setTimeout(() => { btnEl.textContent = orig; }, 900);
+    }
+  };
+
   ['bld-base', 'bld-len'].forEach(id => document.getElementById(id).addEventListener('input', () => renderBuilder(state)));
-  document.getElementById('bld-apply-exact').addEventListener('click', () => {
-    const fmt = FORMATS[state.fmtId];
-    const parsedBase = parseNumInput(document.getElementById('bld-base').value);
-    const parsedLen = parseNumInput(document.getElementById('bld-len').value);
-    if (parsedBase === null || parsedLen === null) return;
-    const base = parsedBase & fmt.addrMask;
-    const enc = computeBoundsEncoding(state.fmtId, base, parsedLen, state.lvbits);
-    state.addr = base;
-    state.metaRaw = replaceBoundsBits(state.fmtId, state.metaRaw, enc.boundsBits);
-    if (!enc.exact) state.tag = false;
-    renderAll();
-  });
-  document.getElementById('bld-apply-round').addEventListener('click', () => {
-    const fmt = FORMATS[state.fmtId];
-    const parsedBase = parseNumInput(document.getElementById('bld-base').value);
-    const parsedLen = parseNumInput(document.getElementById('bld-len').value);
-    if (parsedBase === null || parsedLen === null) return;
-    const base = parsedBase & fmt.addrMask;
-    const enc = computeBoundsEncoding(state.fmtId, base, parsedLen, state.lvbits);
-    state.addr = base;
-    state.metaRaw = replaceBoundsBits(state.fmtId, state.metaRaw, enc.boundsBits);
-    renderAll();
-  });
+  document.getElementById('bld-apply-exact').addEventListener('click', (e) => applyBuilderBounds(true, e.currentTarget));
+  document.getElementById('bld-apply-round').addEventListener('click', (e) => applyBuilderBounds(false, e.currentTarget));
 
   const simForm = document.getElementById('sim-cmd-form');
   const simInput = document.getElementById('sim-cmd-input');
@@ -610,57 +789,54 @@ function wireControls() {
     seedSimLog(currentCap(), 'initial');
   });
 
+  const validateDiffInputs = () => {
+    const metaEl = document.getElementById('diff-ref-meta');
+    const addrEl = document.getElementById('diff-ref-addr');
+    const errEl = document.getElementById('diff-error');
+    const parsedMeta = parseNumInput(metaEl.value);
+    const parsedAddr = parseNumInput(addrEl.value);
+    const metaErr = parsedMeta === null ? 'Invalid reference metadata.' : null;
+    const addrErr = parsedAddr === null ? 'Invalid reference address.' : null;
+    setFieldError(metaEl, null, metaErr);
+    setFieldError(addrEl, null, addrErr);
+    const msg = [metaErr, addrErr].filter(Boolean).join(' ');
+    if (errEl) {
+      errEl.textContent = msg;
+      errEl.classList.toggle('hidden', !msg);
+    }
+    return { parsedMeta, parsedAddr };
+  };
+
   document.getElementById('diff-snapshot-btn').addEventListener('click', () => {
     state.refMetaRaw = state.metaRaw;
     state.refAddr = state.addr;
+    const errEl = document.getElementById('diff-error');
+    if (errEl) {
+      errEl.textContent = '';
+      errEl.classList.add('hidden');
+    }
+    document.getElementById('diff-ref-meta')?.setAttribute('aria-invalid', 'false');
+    document.getElementById('diff-ref-addr')?.setAttribute('aria-invalid', 'false');
     renderDiff(currentCap(), state);
   });
-  document.getElementById('diff-ref-meta').addEventListener('input', e => {
-    const parsed = parseNumInput(e.target.value);
-    e.target.toggleAttribute('aria-invalid', parsed === null);
-    if (parsed === null) return;
-    state.refMetaRaw = parsed & FORMATS[state.fmtId].metaMask;
+  document.getElementById('diff-ref-meta').addEventListener('input', () => {
+    const { parsedMeta } = validateDiffInputs();
+    if (parsedMeta === null) return;
+    state.refMetaRaw = parsedMeta & FORMATS[state.fmtId].metaMask;
     renderDiff(currentCap(), state);
   });
-  document.getElementById('diff-ref-addr').addEventListener('input', e => {
-    const parsed = parseNumInput(e.target.value);
-    e.target.toggleAttribute('aria-invalid', parsed === null);
-    if (parsed === null) return;
-    state.refAddr = parsed & FORMATS[state.fmtId].addrMask;
+  document.getElementById('diff-ref-addr').addEventListener('input', () => {
+    const { parsedAddr } = validateDiffInputs();
+    if (parsedAddr === null) return;
+    state.refAddr = parsedAddr & FORMATS[state.fmtId].addrMask;
     renderDiff(currentCap(), state);
   });
 
-  document.getElementById('dump-input').addEventListener('input', () => renderBatchDump(state, inspectDumpCap));
-  document.getElementById('dump-sample-btn').addEventListener('click', () => {
-    const inf = makeInfiniteCap(state.fmtId, state.lvbits);
-    const fmt = FORMATS[state.fmtId];
-    const lv = state.lvbits ? 1 : 0;
-    const mk = (base, len, addr, permKeys, seal = false, tag = true) => {
-      const enc = computeBoundsEncoding(state.fmtId, base, len, lv);
-      let m = replaceBoundsBits(state.fmtId, inf.metaRaw, enc.boundsBits);
-      m = setPerms(state.fmtId, m, addr, tag, lv, permMask(state.fmtId, permKeys, lv), state.fmtId !== 'cc128m').cap.metaRaw;
-      if (seal) {
-        m = setOtype(state.fmtId, m, addr, tag, lv, OTYPES[state.fmtId].SENTRY, false).cap.metaRaw;
-      }
-      if (state.fmtId === 'cc128' && state.cc128MemXor) m ^= CC128_MEM_XOR_MASK;
-      return `${fmtHex(m, fmt.hexDigits)} ${fmtHex(addr, fmt.hexDigits)} tag=${tag ? 1 : 0}`;
-    };
-    const is32 = state.fmtId === 'rv32y';
-    const isM = state.fmtId === 'cc128m';
-    const isV9 = state.fmtId === 'cc128';
-    const execPerms = isM ? ['R', 'X', 'LC', 'ML', 'Exec', 'G'] : (isV9 ? ['G', 'X', 'R', 'LC'] : ['R', 'X', 'C', 'LM', 'LG', 'G']);
-    const stackPerms = isM ? ['R', 'W', 'LC', 'SC', 'SL', 'ML', 'G'] : (isV9 ? ['G', 'R', 'W', 'LC', 'SC', 'SL'] : ['R', 'W', 'C', 'LM', 'LG', 'SL', 'G']);
-    const dataPerms = isM ? ['R', 'W', 'LC', 'SC', 'ML', 'G'] : (isV9 ? ['G', 'R', 'W', 'LC', 'SC'] : ['R', 'W', 'C', 'LM', 'G']);
-    const dataAddr = fmt.flagBits ? ((0x42n << BigInt(fmt.xlen - fmt.flagBits)) | 0x10000003n) : 0x10000003n;
-    const lines = [
-      `${isM ? 'c30' : 'cra'}   ${mk(is32 ? 0x80000000n : 0x80001000n, 0x4000n, is32 ? 0x80000120n : 0x80001120n, execPerms, true, true)}`,
-      `csp   ${mk(is32 ? 0x7fffe000n : 0x3fffffe000n, 0x2000n, is32 ? 0x7fffff00n : 0x3ffffffe80n, stackPerms, false, true)}`,
-      `${isM ? 'c0' : 'ca0'}   ${mk(0x10000003n, 0x12345n, dataAddr, dataPerms, false, true)}`,
-      `${isM ? 'c1' : 'ca1'}   ${fmtHex(0n, fmt.hexDigits)} ${fmtHex(0n, fmt.hexDigits)} tag=0`,
-    ];
-    document.getElementById('dump-input').value = lines.join('\n');
+  document.getElementById('dump-input').addEventListener('input', () => {
+    dumpUserEdited = true;
     renderBatchDump(state, inspectDumpCap);
   });
+  document.getElementById('dump-sample-btn').addEventListener('click', loadSampleDump);
 }
 
 function wireShortcutsAndPopover() {
@@ -702,13 +878,7 @@ function wireShortcutsAndPopover() {
     if (['1', '2', '3', '4'].includes(e.key)) {
       const fmtId = FMT_ORDER[Number(e.key) - 1];
       if (fmtId && fmtId !== state.fmtId) {
-        state.fmtId = fmtId;
-        state.selectedFieldId = null;
-        applyPreset('stack');
-        const inf = makeInfiniteCap(state.fmtId, state.lvbits);
-        state.refMetaRaw = inf.metaRaw;
-        state.refAddr = 0n;
-        renderAll();
+        window.__cheriSwitchFormat?.(fmtId);
         announce(`Switched format to ${FORMATS[fmtId].name}`);
       }
       return;
