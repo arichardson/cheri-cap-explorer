@@ -131,18 +131,6 @@ html, body {
   letter-spacing: -0.02em;
   margin-right: 4px;
 }
-.tb-mark {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 20px;
-  height: 20px;
-  border-radius: 2px;
-  background: var(--accent);
-  color: var(--accent-ink);
-  font-size: 12px;
-  font-weight: 700;
-}
 .tb-sep {
   width: 1px;
   height: 18px;
