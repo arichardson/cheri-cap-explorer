@@ -1,5 +1,19 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <rect width="512" height="512" rx="64" fill="#1e1e1e"/>
-  <rect x="24" y="24" width="464" height="464" rx="44" fill="none" stroke="#3794ff" stroke-width="18"/>
-  <path d="M160 144 L256 272 L352 144 M256 272 L256 376" fill="none" stroke="#e6edf3" stroke-width="44" stroke-linecap="round" stroke-linejoin="round"/>
+  <defs>
+    <clipPath id="cherry-clip">
+      <path d="M256 260 C226 238 178 256 184 304 C190 348 228 370 256 370 C284 370 322 348 328 304 C334 256 286 238 256 260 Z"/>
+    </clipPath>
+  </defs>
+  <rect width="512" height="512" rx="88" fill="#1e1e1e"/>
+  <g id="emblem">
+    <path d="M168 126 L104 126 L104 386 L168 386 M344 126 L408 126 L408 386 L344 386" fill="none" stroke="#3794ff" stroke-width="30" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M265 190 C244 156 208 152 188 168 C206 196 238 206 265 190 Z" fill="#4ec9b0"/>
+    <path d="M256 264 C256 220 268 182 300 154" fill="none" stroke="#6b7b8c" stroke-width="14" stroke-linecap="round"/>
+    <path d="M256 260 C226 238 178 256 184 304 C190 348 228 370 256 370 C284 370 322 348 328 304 C334 256 286 238 256 260 Z" fill="#ef4444"/>
+    <g clip-path="url(#cherry-clip)">
+      <path d="M316 244 C312 306 276 354 202 368 L342 384 L342 244 Z" fill="#dc2626" opacity="0.65"/>
+    </g>
+    <path d="M234 267 Q256 279 278 267" fill="none" stroke="#991b1b" stroke-width="10" stroke-linecap="round"/>
+    <path d="M212 284 C205 298 206 312 214 323" fill="none" stroke="#fca5a5" stroke-width="12" stroke-linecap="round" opacity="0.9"/>
+  </g>
 </svg>
