@@ -1140,11 +1140,42 @@ function showBootError(msg) {
   if (badge) badge.textContent = 'WASM · load error';
 }
 
+function wireInstallPrompt() {
+  const installBtn = document.getElementById('install-app-btn');
+  if (!installBtn) return;
+  let deferredPrompt = null;
+
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    deferredPrompt = e;
+    installBtn.classList.remove('hidden');
+  });
+
+  installBtn.addEventListener('click', async () => {
+    if (!deferredPrompt) return;
+    const promptEvent = deferredPrompt;
+    deferredPrompt = null;
+    installBtn.classList.add('hidden');
+    await promptEvent.prompt();
+    const choice = await promptEvent.userChoice;
+    if (choice?.outcome === 'accepted') {
+      announce('App installation accepted');
+    }
+  });
+
+  window.addEventListener('appinstalled', () => {
+    deferredPrompt = null;
+    installBtn.classList.add('hidden');
+    announce('App installed');
+  });
+}
+
 async function boot() {
   let wasmInitStarted = false;
   let wasmInitialized = false;
   try {
     wireThemeToggle();
+    wireInstallPrompt();
     wireSplitters();
     wireSecondaryTabs();
     wireMobileTabs();

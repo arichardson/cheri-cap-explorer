@@ -33,5 +33,21 @@
       "type": "image/png",
       "purpose": "maskable"
     }
+  ],
+  "screenshots": [
+    {
+      "src": "screenshots/desktop.png",
+      "sizes": "1280x800",
+      "type": "image/png",
+      "form_factor": "wide",
+      "label": "Desktop split-pane capability workbench"
+    },
+    {
+      "src": "screenshots/mobile.png",
+      "sizes": "420x780",
+      "type": "image/png",
+      "form_factor": "narrow",
+      "label": "Mobile capability decoder and bit ribbon"
+    }
   ]
 }

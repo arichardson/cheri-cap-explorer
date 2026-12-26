@@ -11,6 +11,7 @@ fs.mkdirSync(path.join(distDir, 'wasm'), { recursive: true });
 fs.cpSync(path.join(rootDir, 'index.html'), path.join(distDir, 'index.html'));
 fs.cpSync(path.join(rootDir, 'manifest.webmanifest'), path.join(distDir, 'manifest.webmanifest'));
 fs.cpSync(path.join(rootDir, 'icons'), path.join(distDir, 'icons'), { recursive: true });
+fs.cpSync(path.join(rootDir, 'screenshots'), path.join(distDir, 'screenshots'), { recursive: true });
 fs.cpSync(path.join(rootDir, 'sw.js'), path.join(distDir, 'sw.js'));
 fs.cpSync(path.join(rootDir, 'styles'), path.join(distDir, 'styles'), { recursive: true });
 fs.cpSync(path.join(rootDir, 'src'), path.join(distDir, 'src'), { recursive: true });
@@ -84,7 +85,9 @@ const isVersionedAsset = (rel) =>
 
 const precacheUrls = [
   './',
-  ...files.map((file) => (isVersionedAsset(file.rel) ? `./${file.rel}?v=${ver}` : `./${file.rel}`)),
+  ...files
+    .filter((file) => !file.rel.startsWith('screenshots/'))
+    .map((file) => (isVersionedAsset(file.rel) ? `./${file.rel}?v=${ver}` : `./${file.rel}`)),
 ];
 
 const swPath = path.join(distDir, 'sw.js');

@@ -563,7 +563,7 @@ html, body {
     padding: 5px 8px;
   }
   .tb-brand { order: 1; margin-right: 2px; font-size: 12px; }
-  .tb-sep, .wasm-pill, #share-link-text, #shortcuts-btn { display: none; }
+  .tb-sep, .wasm-pill, #install-app-text, #share-link-text, #shortcuts-btn { display: none; }
   #preset-select {
     order: 2;
     flex: 1 1 120px;
@@ -1722,4 +1722,8 @@ input[aria-invalid="true"] { border-color: var(--err); outline-color: var(--err)
   .sim-cli-form input[type="text"] { height: 36px; }
   .math-btn { min-block-size: 40px; }
   .math-select { height: 36px; }
+}
+
+@media (display-mode: standalone) {
+  #install-app-btn { display: none; }
 }
