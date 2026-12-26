@@ -4,6 +4,7 @@ import {
   encodeStateHash,
   formatCapText,
   parseCapHexInput,
+  parseNumInput,
 } from '../src/format.js';
 import { buildPreset, parseInstruction, simulateInstruction } from '../src/sim.js';
 import {
@@ -262,6 +263,8 @@ for (const fmtId of ['rv64y', 'rv32y', 'cc128', 'cc128m']) {
   assert.deepEqual(parsed32, { hi: 0xd1000000n, lo: 0x80000000n });
   assert.equal(parseCapHexInput('not-hex', FORMATS.rv64y), null);
   assert.equal(parseCapHexInput('', FORMATS.rv64y), null);
+  assert.equal(parseNumInput(''), null);
+  assert.equal(parseNumInput('   '), null);
 
   const sentry = buildPreset('rv64y', 'sentry', 1);
   const sentryCap = decodeCapability('rv64y', sentry.metaRaw, sentry.addr, sentry.tag, { lvbits: 1 });

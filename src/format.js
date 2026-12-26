@@ -50,7 +50,7 @@ export function escapeHtml(str) {
 
 export function parseNumInput(str) {
   const s = (str || '').trim().replace(/_/g, '');
-  if (!s) return 0n;
+  if (!s) return null;
   const suffixMatch = s.match(/^(-?\d+)([kmgtKMGT])[iI]?[bB]?$/);
   if (suffixMatch) {
     const mult = { k: 10n, m: 20n, g: 30n, t: 40n }[suffixMatch[2].toLowerCase()];
@@ -62,6 +62,23 @@ export function parseNumInput(str) {
   if (/^-?\d+$/.test(s)) return BigInt(s);
   if (/^[0-9a-fA-F]+$/.test(s)) return BigInt('0x' + s);
   return null;
+}
+
+export function setFieldError(inputEl, errEl, msg) {
+  if (!inputEl) return;
+  const hasErr = Boolean(msg);
+  inputEl.setAttribute('aria-invalid', String(hasErr));
+  if (!errEl) return;
+  errEl.textContent = hasErr ? msg : '';
+  errEl.classList.toggle('hidden', !hasErr);
+  if (errEl.id) {
+    const ids = (inputEl.getAttribute('aria-describedby') || '')
+      .split(/\s+/)
+      .filter((id) => id && id !== errEl.id);
+    if (hasErr) ids.push(errEl.id);
+    if (ids.length) inputEl.setAttribute('aria-describedby', ids.join(' '));
+    else inputEl.removeAttribute('aria-describedby');
+  }
 }
 
 export function permSummaryString(cap, lvbits = 1) {
