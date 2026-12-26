@@ -452,11 +452,13 @@ function wireSplitters() {
 function wireThemeToggle() {
   const STORAGE_KEY = 'cheri-color-scheme';
   const meta = document.querySelector('meta[name="color-scheme"]');
+  const themeColorMeta = document.querySelector('meta[name="theme-color"]');
   const toggleBtn = document.getElementById('theme-toggle');
   const isDark = () => meta.content !== 'light';
   const syncBtn = () => {
-    if (!toggleBtn) return;
     const dark = isDark();
+    if (themeColorMeta) themeColorMeta.content = dark ? '#252526' : '#f3f4f6';
+    if (!toggleBtn) return;
     toggleBtn.setAttribute('aria-pressed', String(dark));
     toggleBtn.title = dark ? 'Switch to light IDE theme' : 'Switch to dark IDE theme';
   };
@@ -1164,6 +1166,12 @@ async function boot() {
     addEventListener('hashchange', () => applyHashState(location.hash));
     booted = true;
     window.__cheriBooted = true;
+    if (
+      'serviceWorker' in navigator
+      && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')
+    ) {
+      navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(() => {});
+    }
   } catch (err) {
     const detail = err?.message || String(err);
     const msg = (wasmInitStarted && !wasmInitialized)

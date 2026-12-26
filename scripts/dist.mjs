@@ -9,6 +9,9 @@ const distDir = path.join(rootDir, 'dist');
 fs.rmSync(distDir, { recursive: true, force: true });
 fs.mkdirSync(path.join(distDir, 'wasm'), { recursive: true });
 fs.cpSync(path.join(rootDir, 'index.html'), path.join(distDir, 'index.html'));
+fs.cpSync(path.join(rootDir, 'manifest.webmanifest'), path.join(distDir, 'manifest.webmanifest'));
+fs.cpSync(path.join(rootDir, 'icons'), path.join(distDir, 'icons'), { recursive: true });
+fs.cpSync(path.join(rootDir, 'sw.js'), path.join(distDir, 'sw.js'));
 fs.cpSync(path.join(rootDir, 'styles'), path.join(distDir, 'styles'), { recursive: true });
 fs.cpSync(path.join(rootDir, 'src'), path.join(distDir, 'src'), { recursive: true });
 fs.cpSync(path.join(rootDir, 'wasm', 'cheri_cap.wasm'), path.join(distDir, 'wasm', 'cheri_cap.wasm'));
@@ -28,6 +31,7 @@ const files = listFiles(distDir)
     full,
     rel: path.relative(distDir, full).split(path.sep).join('/'),
   }))
+  .filter((file) => file.rel !== 'sw.js')
   .sort((a, b) => (a.rel < b.rel ? -1 : (a.rel > b.rel ? 1 : 0)));
 
 const hash = crypto.createHash('sha256');
@@ -74,5 +78,29 @@ for (const jsFile of jsFiles) {
 if (mainReplacements === 0) {
   throw new Error('Expected at least one relative JS import replacement in dist/src/main.js');
 }
+
+const isVersionedAsset = (rel) =>
+  rel === 'styles/main.css' || rel.startsWith('src/') || rel === 'wasm/cheri_cap.wasm';
+
+const precacheUrls = [
+  './',
+  ...files.map((file) => (isVersionedAsset(file.rel) ? `./${file.rel}?v=${ver}` : `./${file.rel}`)),
+];
+
+const swPath = path.join(distDir, 'sw.js');
+let sw = fs.readFileSync(swPath, 'utf8');
+const cacheNameRe = /const CACHE_NAME = '[^']+';/;
+const precacheRe = /const PRECACHE_URLS = \[[\s\S]*?\];/;
+if (!cacheNameRe.test(sw)) {
+  throw new Error('Missing CACHE_NAME declaration in dist/sw.js');
+}
+if (!precacheRe.test(sw)) {
+  throw new Error('Missing PRECACHE_URLS declaration in dist/sw.js');
+}
+const precacheLiteral = `const PRECACHE_URLS = [\n${precacheUrls.map((u) => `  '${u}',`).join('\n')}\n];`;
+sw = sw
+  .replace(cacheNameRe, `const CACHE_NAME = 'cheri-cap-${ver}';`)
+  .replace(precacheRe, precacheLiteral);
+fs.writeFileSync(swPath, sw);
 
 console.log(`dist/ built (v=${ver})`);

@@ -1,0 +1,37 @@
+{
+  "id": "./",
+  "name": "cheri-cap — CHERI / RVY Capability Workbench",
+  "short_name": "cheri-cap",
+  "description": "Offline-capable workbench for RV64Y, RV32Y, CHERI-128 Concentrate, and Arm Morello capabilities powered by cheri-compressed-cap WASM.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#141414",
+  "theme_color": "#252526",
+  "icons": [
+    {
+      "src": "icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}
